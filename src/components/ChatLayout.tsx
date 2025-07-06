@@ -91,31 +91,44 @@ export const ChatLayout = () => {
   }
 
   return (
-    <div className="h-screen bg-gradient-hike flex">
-      {/* Mobile Menu Button */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="fixed top-4 left-4 z-50 md:hidden glass text-white hover:bg-white/20"
-        onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-      >
-        <Menu size={20} />
-      </Button>
+    <div className="h-screen bg-gradient-hike flex relative">
+      {/* Fixed Header with Controls */}
+      <div className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 bg-black/20 backdrop-blur-sm border-b border-white/10">
+        {/* Mobile Menu Button - Always visible */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="glass text-white hover:bg-white/20 md:hidden"
+          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+        >
+          <Menu size={20} />
+        </Button>
+        
+        {/* Desktop menu button - hidden on mobile */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="glass text-white hover:bg-white/20 hidden md:block"
+          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+        >
+          <Menu size={20} />
+        </Button>
 
-      {/* Sign Out Button */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="fixed top-4 right-16 z-50 glass text-white hover:bg-white/20"
-        onClick={handleSignOut}
-        title="Sign Out"
-      >
-        <LogOut size={20} />
-      </Button>
+        <div className="flex items-center gap-2">
+          {/* Sign Out Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="glass text-white hover:bg-white/20"
+            onClick={handleSignOut}
+            title="Sign Out"
+          >
+            <LogOut size={20} />
+          </Button>
 
-      {/* Theme Toggle */}
-      <div className="fixed top-4 right-4 z-50">
-        <ThemeToggle />
+          {/* Theme Toggle */}
+          <ThemeToggle />
+        </div>
       </div>
 
       {/* Mobile Overlay */}
@@ -125,7 +138,7 @@ export const ChatLayout = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 z-40 md:hidden"
+            className="fixed inset-0 bg-black/50 z-40"
             onClick={() => setIsMobileMenuOpen(false)}
           />
         )}
@@ -135,10 +148,10 @@ export const ChatLayout = () => {
       <motion.div
         initial={false}
         animate={{ 
-          x: isMobileMenuOpen ? 0 : -320,
-          opacity: isMobileMenuOpen ? 1 : 0
+          x: isMobileMenuOpen ? 0 : -320
         }}
-        className="fixed left-0 top-0 h-full w-80 z-50 md:relative md:translate-x-0 md:opacity-100 md:w-80 glass border-r border-white/10"
+        className="fixed left-0 top-0 h-full w-80 z-50 md:relative md:translate-x-0 md:w-80 glass border-r border-white/10"
+        style={{ paddingTop: '80px' }} // Account for fixed header
       >
         <div className="h-full flex flex-col">
           {/* Header */}
@@ -173,7 +186,7 @@ export const ChatLayout = () => {
       </motion.div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col relative">
+      <div className="flex-1 flex flex-col relative" style={{ paddingTop: '80px' }}>
         {selectedChat ? (
           <ChatWindow chatId={selectedChat} />
         ) : (
@@ -199,7 +212,7 @@ export const ChatLayout = () => {
               </p>
               <Button
                 onClick={() => setIsMobileMenuOpen(true)}
-                className="md:hidden bg-hike-purple-500 hover:bg-hike-purple-600 text-white"
+                className="bg-hike-purple-500 hover:bg-hike-purple-600 text-white"
               >
                 <Menu className="mr-2" size={16} />
                 Open Conversations
