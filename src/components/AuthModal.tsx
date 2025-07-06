@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -15,23 +17,82 @@ interface AuthModalProps {
 export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
   const [isLogin, setIsLogin] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     email: '',
     password: '',
-    name: ''
+    username: ''
   });
+  const { toast } = useToast();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Demo authentication - replace with Supabase auth
-    console.log('Auth attempt:', { isLogin, formData });
-    onAuth();
+    setLoading(true);
+
+    try {
+      if (isLogin) {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: formData.email,
+          password: formData.password,
+        });
+
+        if (error) throw error;
+        
+        toast({
+          title: "Welcome back!",
+          description: "You have successfully signed in.",
+        });
+        onAuth();
+      } else {
+        const { error } = await supabase.auth.signUp({
+          email: formData.email,
+          password: formData.password,
+          options: {
+            emailRedirectTo: `${window.location.origin}/`,
+            data: {
+              username: formData.username,
+            }
+          }
+        });
+
+        if (error) throw error;
+
+        toast({
+          title: "Account created!",
+          description: "Please check your email to verify your account.",
+        });
+      }
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Authentication Error",
+        description: error.message,
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleGoogleAuth = () => {
-    // Demo Google auth - replace with Supabase Google auth
-    console.log('Google auth attempt');
-    onAuth();
+  const handleGoogleAuth = async () => {
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/`
+        }
+      });
+
+      if (error) throw error;
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Google Sign-in Error",
+        description: error.message,
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -71,17 +132,18 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
               <form onSubmit={handleSubmit} className="space-y-4">
                 {!isLogin && (
                   <div className="space-y-2">
-                    <Label htmlFor="name" className="text-white/90">Name</Label>
+                    <Label htmlFor="username" className="text-white/90">Username</Label>
                     <div className="relative">
                       <User className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" size={16} />
                       <Input
-                        id="name"
+                        id="username"
                         type="text"
-                        placeholder="Enter your name"
-                        value={formData.name}
-                        onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder="Enter your username"
+                        value={formData.username}
+                        onChange={(e) => setFormData(prev => ({ ...prev, username: e.target.value }))}
                         className="pl-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
                         required={!isLogin}
+                        disabled={loading}
                       />
                     </div>
                   </div>
@@ -99,6 +161,7 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                       onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
                       className="pl-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
                       required
+                      disabled={loading}
                     />
                   </div>
                 </div>
@@ -115,6 +178,7 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                       onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
                       className="pl-10 pr-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
                       required
+                      disabled={loading}
                     />
                     <Button
                       type="button"
@@ -122,6 +186,7 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                       size="icon"
                       className="absolute right-1 top-1/2 transform -translate-y-1/2 text-white/50 hover:text-white"
                       onClick={() => setShowPassword(!showPassword)}
+                      disabled={loading}
                     >
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </Button>
@@ -132,8 +197,9 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                   <Button
                     type="submit"
                     className="w-full bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 hover:from-hike-purple-600 hover:to-hike-pink-600 text-white font-semibold py-2"
+                    disabled={loading}
                   >
-                    {isLogin ? 'Sign In' : 'Create Account'}
+                    {loading ? 'Loading...' : (isLogin ? 'Sign In' : 'Create Account')}
                   </Button>
                 </motion.div>
               </form>
@@ -153,6 +219,7 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                   variant="outline"
                   className="w-full glass border-white/20 text-white hover:bg-white/10"
                   onClick={handleGoogleAuth}
+                  disabled={loading}
                 >
                   <svg className="w-5 h-5 mr-2" viewBox="0 0 24 24">
                     <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -170,6 +237,7 @@ export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
                   variant="ghost"
                   className="text-white/70 hover:text-white"
                   onClick={() => setIsLogin(!isLogin)}
+                  disabled={loading}
                 >
                   {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
                 </Button>

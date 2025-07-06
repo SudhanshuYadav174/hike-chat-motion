@@ -1,25 +1,92 @@
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { UserList } from './UserList';
 import { ChatWindow } from './ChatWindow';
 import { AuthModal } from './AuthModal';
 import { ThemeToggle } from './ThemeToggle';
-import { Menu, MessageSquare, Users } from 'lucide-react';
+import { Menu, MessageSquare, Users, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
+import type { User, Session } from '@supabase/supabase-js';
 
 export const ChatLayout = () => {
   const [selectedChat, setSelectedChat] = useState<string | null>(null);
-  const [showAuthModal, setShowAuthModal] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    // Set up auth state listener
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        setSession(session);
+        setUser(session?.user ?? null);
+        setLoading(false);
+        
+        if (session?.user) {
+          setShowAuthModal(false);
+        } else {
+          setShowAuthModal(true);
+        }
+      }
+    );
+
+    // Check for existing session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setUser(session?.user ?? null);
+      setLoading(false);
+      
+      if (!session?.user) {
+        setShowAuthModal(true);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
 
   const handleAuth = () => {
-    setIsAuthenticated(true);
     setShowAuthModal(false);
   };
 
-  if (!isAuthenticated) {
+  const handleSignOut = async () => {
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      
+      toast({
+        title: "Signed out successfully",
+        description: "You have been logged out of HikeChat.",
+      });
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Sign out error",
+        description: error.message,
+      });
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="h-screen bg-gradient-hike flex items-center justify-center">
+        <motion.div
+          className="w-16 h-16 rounded-full bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 flex items-center justify-center"
+          animate={{ rotate: 360 }}
+          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+        >
+          <MessageSquare size={28} className="text-white" />
+        </motion.div>
+      </div>
+    );
+  }
+
+  if (!user) {
     return <AuthModal isOpen={showAuthModal} onAuth={handleAuth} />;
   }
 
@@ -33,6 +100,17 @@ export const ChatLayout = () => {
         onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
       >
         <Menu size={20} />
+      </Button>
+
+      {/* Sign Out Button */}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="fixed top-4 right-16 z-50 glass text-white hover:bg-white/20"
+        onClick={handleSignOut}
+        title="Sign Out"
+      >
+        <LogOut size={20} />
       </Button>
 
       {/* Theme Toggle */}
@@ -74,6 +152,11 @@ export const ChatLayout = () => {
               <MessageSquare className="text-hike-purple-400" size={28} />
               HikeChat
             </motion.h1>
+            {user && (
+              <p className="text-white/70 text-sm mt-2">
+                Welcome, {user.user_metadata?.username || user.email}!
+              </p>
+            )}
           </div>
 
           {/* User List */}
