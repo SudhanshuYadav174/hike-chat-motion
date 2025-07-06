@@ -55,12 +55,12 @@ export const ChatLayout = () => {
 
       {/* Sidebar */}
       <motion.div
-        initial={{ x: -100, opacity: 0 }}
+        initial={false}
         animate={{ 
-          x: isMobileMenuOpen ? 0 : -100,
+          x: isMobileMenuOpen ? 0 : -320,
           opacity: isMobileMenuOpen ? 1 : 0
         }}
-        className="fixed left-0 top-0 h-full w-80 z-50 md:relative md:x-0 md:opacity-100 md:w-80 glass border-r border-white/10"
+        className="fixed left-0 top-0 h-full w-80 z-50 md:relative md:translate-x-0 md:opacity-100 md:w-80 glass border-r border-white/10"
       >
         <div className="h-full flex flex-col">
           {/* Header */}
@@ -111,10 +111,16 @@ export const ChatLayout = () => {
               <h2 className="text-3xl font-bold mb-4 gradient-text">
                 Welcome to HikeChat
               </h2>
-              <p className="text-white/70 text-lg leading-relaxed">
-                Select a conversation from the sidebar to start chatting with your friends. 
-                Experience smooth animations and real-time messaging like never before.
+              <p className="text-white/70 text-lg leading-relaxed mb-6">
+                Click the menu button in the top-left corner to open the sidebar and select a conversation to start chatting.
               </p>
+              <Button
+                onClick={() => setIsMobileMenuOpen(true)}
+                className="md:hidden bg-hike-purple-500 hover:bg-hike-purple-600 text-white"
+              >
+                <Menu className="mr-2" size={16} />
+                Open Conversations
+              </Button>
             </div>
           </motion.div>
         )}
