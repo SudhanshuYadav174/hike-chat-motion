@@ -103,7 +103,7 @@ export const ChatLayout = () => {
             <div className="text-center max-w-md">
               <motion.div
                 className="w-24 h-24 mx-auto mb-6 rounded-full bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 flex items-center justify-center"
-                animate={{ float: true }}
+                animate={{ y: [0, -10, 0] }}
                 transition={{ duration: 3, repeat: Infinity, repeatType: "reverse" }}
               >
                 <Users size={40} className="text-white" />

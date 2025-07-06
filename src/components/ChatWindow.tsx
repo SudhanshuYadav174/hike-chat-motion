@@ -13,10 +13,10 @@ interface ChatWindowProps {
 
 // Mock messages - replace with real data from Supabase
 const mockMessages = [
-  { id: '1', text: 'Hey! How are you doing today?', sender: 'other', timestamp: '10:30 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
-  { id: '2', text: 'I\'m doing great! Just working on some exciting projects. How about you?', sender: 'me', timestamp: '10:32 AM' },
-  { id: '3', text: 'That sounds awesome! I\'d love to hear more about them sometime.', sender: 'other', timestamp: '10:33 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
-  { id: '4', text: 'Absolutely! Let\'s catch up over coffee this weekend?', sender: 'me', timestamp: '10:35 AM' },
+  { id: '1', text: 'Hey! How are you doing today?', sender: 'other' as const, timestamp: '10:30 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
+  { id: '2', text: 'I\'m doing great! Just working on some exciting projects. How about you?', sender: 'me' as const, timestamp: '10:32 AM' },
+  { id: '3', text: 'That sounds awesome! I\'d love to hear more about them sometime.', sender: 'other' as const, timestamp: '10:33 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
+  { id: '4', text: 'Absolutely! Let\'s catch up over coffee this weekend?', sender: 'me' as const, timestamp: '10:35 AM' },
 ];
 
 const mockUser = {
