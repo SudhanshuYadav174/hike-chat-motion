@@ -6,64 +6,167 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { MessageBubble } from './MessageBubble';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
 
 interface ChatWindowProps {
   chatId: string;
+  currentUserId: string;
 }
 
-// Mock messages - replace with real data from Supabase
-const mockMessages = [
-  { id: '1', text: 'Hey! How are you doing today?', sender: 'other' as const, timestamp: '10:30 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
-  { id: '2', text: 'I\'m doing great! Just working on some exciting projects. How about you?', sender: 'me' as const, timestamp: '10:32 AM' },
-  { id: '3', text: 'That sounds awesome! I\'d love to hear more about them sometime.', sender: 'other' as const, timestamp: '10:33 AM', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=40&h=40&fit=crop&crop=face' },
-  { id: '4', text: 'Absolutely! Let\'s catch up over coffee this weekend?', sender: 'me' as const, timestamp: '10:35 AM' },
-];
+interface Message {
+  id: string;
+  content: string;
+  sender_id: string;
+  message_type: string;
+  file_url?: string;
+  file_name?: string;
+  created_at: string;
+  profiles: {
+    username: string;
+    avatar_url: string | null;
+  };
+}
 
-const mockUser = {
-  name: 'Alice Johnson',
-  avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=50&h=50&fit=crop&crop=face',
-  online: true
-};
+interface ChatUser {
+  username: string;
+  avatar_url: string | null;
+  online: boolean;
+}
 
-export const ChatWindow = ({ chatId }: ChatWindowProps) => {
-  const [messages, setMessages] = useState(mockMessages);
+export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
+  const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
-  const [isTyping, setIsTyping] = useState(false);
+  const [chatUser, setChatUser] = useState<ChatUser | null>(null);
+  const [loading, setLoading] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { toast } = useToast();
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+  const fetchMessages = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select(`
+          *,
+          profiles!messages_sender_id_fkey(username, avatar_url)
+        `)
+        .eq('conversation_id', chatId)
+        .order('created_at', { ascending: true });
 
-  const handleSendMessage = () => {
-    if (newMessage.trim()) {
-      const message = {
-        id: Date.now().toString(),
-        text: newMessage,
-        sender: 'me' as const,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
+      if (error) throw error;
+      setMessages(data || []);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to load messages",
+        description: error.message,
+      });
+    }
+  };
+
+  const fetchChatUser = async () => {
+    try {
+      // Get other participant in the conversation
+      const { data: participants, error } = await supabase
+        .from('conversation_participants')
+        .select(`
+          user_id,
+          profiles!conversation_participants_user_id_fkey(username, avatar_url)
+        `)
+        .eq('conversation_id', chatId)
+        .neq('user_id', currentUserId);
+
+      if (error) throw error;
       
-      setMessages(prev => [...prev, message]);
+      if (participants && participants.length > 0) {
+        const otherUser = participants[0];
+        setChatUser({
+          username: otherUser.profiles.username,
+          avatar_url: otherUser.profiles.avatar_url,
+          online: Math.random() > 0.5, // Random online status for demo
+        });
+      }
+    } catch (error: any) {
+      console.error('Failed to fetch chat user:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendMessage = async () => {
+    if (!newMessage.trim()) return;
+
+    try {
+      const { error } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: chatId,
+          sender_id: currentUserId,
+          content: newMessage,
+          message_type: 'text',
+        });
+
+      if (error) throw error;
       setNewMessage('');
-      
-      // Simulate typing indicator and response
-      setIsTyping(true);
-      setTimeout(() => {
-        setIsTyping(false);
-        const response = {
-          id: (Date.now() + 1).toString(),
-          text: 'Thanks for your message! This is a demo response.',
-          sender: 'other' as const,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          avatar: mockUser.avatar
-        };
-        setMessages(prev => [...prev, response]);
-      }, 2000);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to send message",
+        description: error.message,
+      });
+    }
+  };
+
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${Math.random()}.${fileExt}`;
+      const filePath = `${currentUserId}/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('chat-files')
+        .upload(filePath, file);
+
+      if (uploadError) throw uploadError;
+
+      const { data: { publicUrl } } = supabase.storage
+        .from('chat-files')
+        .getPublicUrl(filePath);
+
+      const messageType = file.type.startsWith('image/') ? 'image' : 'file';
+
+      const { error: messageError } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: chatId,
+          sender_id: currentUserId,
+          content: file.name,
+          message_type: messageType,
+          file_url: publicUrl,
+          file_name: file.name,
+          file_size: file.size,
+        });
+
+      if (messageError) throw messageError;
+
+      toast({
+        title: "File uploaded",
+        description: "Your file has been shared successfully.",
+      });
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Upload failed",
+        description: error.message,
+      });
     }
   };
 
@@ -74,35 +177,77 @@ export const ChatWindow = ({ chatId }: ChatWindowProps) => {
     }
   };
 
+  useEffect(() => {
+    if (chatId) {
+      fetchMessages();
+      fetchChatUser();
+
+      // Set up real-time subscription for messages
+      const channel = supabase
+        .channel(`messages-${chatId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'messages',
+            filter: `conversation_id=eq.${chatId}`,
+          },
+          () => {
+            fetchMessages();
+          }
+        )
+        .subscribe();
+
+      return () => {
+        channel.unsubscribe();
+      };
+    }
+  }, [chatId]);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  if (loading) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="text-white">Loading...</div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col bg-black/20 backdrop-blur-sm">
       {/* Header */}
-      <motion.div 
-        className="p-4 border-b border-white/10 glass"
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
-      >
-        <div className="flex items-center space-x-3">
-          <div className="relative">
-            <Avatar className="w-12 h-12">
-              <AvatarImage src={mockUser.avatar} alt={mockUser.name} />
-              <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
-                {mockUser.name.charAt(0)}
-              </AvatarFallback>
-            </Avatar>
-            <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
-              mockUser.online ? 'bg-green-400' : 'bg-gray-400'
-            }`} />
+      {chatUser && (
+        <motion.div 
+          className="p-4 border-b border-white/10 glass"
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3 }}
+        >
+          <div className="flex items-center space-x-3">
+            <div className="relative">
+              <Avatar className="w-12 h-12">
+                <AvatarImage src={chatUser.avatar_url || ''} alt={chatUser.username} />
+                <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
+                  {chatUser.username.charAt(0)}
+                </AvatarFallback>
+              </Avatar>
+              <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
+                chatUser.online ? 'bg-green-400' : 'bg-gray-400'
+              }`} />
+            </div>
+            <div>
+              <h2 className="font-semibold text-white">{chatUser.username}</h2>
+              <p className="text-sm text-white/70">
+                {chatUser.online ? 'Online' : 'Last seen recently'}
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="font-semibold text-white">{mockUser.name}</h2>
-            <p className="text-sm text-white/70">
-              {mockUser.online ? 'Online' : 'Last seen 2 hours ago'}
-            </p>
-          </div>
-        </div>
-      </motion.div>
+        </motion.div>
+      )}
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -110,36 +255,19 @@ export const ChatWindow = ({ chatId }: ChatWindowProps) => {
           {messages.map((message, index) => (
             <MessageBubble
               key={message.id}
-              message={message}
+              message={{
+                id: message.id,
+                text: message.content,
+                sender: message.sender_id === currentUserId ? 'me' : 'other',
+                timestamp: new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                avatar: message.profiles.avatar_url,
+                messageType: message.message_type,
+                fileUrl: message.file_url,
+                fileName: message.file_name,
+              }}
               delay={index * 0.1}
             />
           ))}
-        </AnimatePresence>
-        
-        {/* Typing Indicator */}
-        <AnimatePresence>
-          {isTyping && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.8 }}
-              className="flex items-center space-x-2"
-            >
-              <Avatar className="w-8 h-8">
-                <AvatarImage src={mockUser.avatar} alt={mockUser.name} />
-                <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white text-xs">
-                  {mockUser.name.charAt(0)}
-                </AvatarFallback>
-              </Avatar>
-              <div className="bg-white/10 glass px-4 py-2 rounded-2xl rounded-bl-sm">
-                <div className="flex space-x-1">
-                  <div className="w-2 h-2 bg-white/50 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <div className="w-2 h-2 bg-white/50 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <div className="w-2 h-2 bg-white/50 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                </div>
-              </div>
-            </motion.div>
-          )}
         </AnimatePresence>
         
         <div ref={messagesEndRef} />
@@ -153,10 +281,17 @@ export const ChatWindow = ({ chatId }: ChatWindowProps) => {
         transition={{ duration: 0.3, delay: 0.2 }}
       >
         <div className="flex items-center space-x-2">
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            style={{ display: 'none' }}
+          />
           <Button
             variant="ghost"
             size="icon"
             className="text-white/70 hover:text-white hover:bg-white/10"
+            onClick={() => fileInputRef.current?.click()}
           >
             <Paperclip size={20} />
           </Button>
@@ -164,6 +299,7 @@ export const ChatWindow = ({ chatId }: ChatWindowProps) => {
             variant="ghost"
             size="icon"
             className="text-white/70 hover:text-white hover:bg-white/10"
+            onClick={() => fileInputRef.current?.click()}
           >
             <Image size={20} />
           </Button>

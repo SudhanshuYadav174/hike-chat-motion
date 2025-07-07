@@ -180,6 +180,7 @@ export const ChatLayout = () => {
                 setSelectedChat(chatId);
                 setIsMobileMenuOpen(false);
               }}
+              currentUserId={user.id}
             />
           </div>
         </div>
@@ -188,7 +189,7 @@ export const ChatLayout = () => {
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col relative" style={{ paddingTop: '80px' }}>
         {selectedChat ? (
-          <ChatWindow chatId={selectedChat} />
+          <ChatWindow chatId={selectedChat} currentUserId={user.id} />
         ) : (
           <motion.div 
             className="flex-1 flex items-center justify-center p-8"
@@ -208,14 +209,14 @@ export const ChatLayout = () => {
                 Welcome to HikeChat
               </h2>
               <p className="text-white/70 text-lg leading-relaxed mb-6">
-                Click the menu button in the top-left corner to open the sidebar and select a conversation to start chatting.
+                Add friends and start chatting! Click the menu button to open your friend list and add new friends.
               </p>
               <Button
                 onClick={() => setIsMobileMenuOpen(true)}
                 className="bg-hike-purple-500 hover:bg-hike-purple-600 text-white"
               >
                 <Menu className="mr-2" size={16} />
-                Open Conversations
+                Open Friend List
               </Button>
             </div>
           </motion.div>

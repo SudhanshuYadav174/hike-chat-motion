@@ -1,39 +1,201 @@
 
-import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Search, User, Users } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Search, User, Users, UserPlus, Bell } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
+import { AddFriendModal } from './AddFriendModal';
+import { FriendRequestsModal } from './FriendRequestsModal';
 
 interface UserListProps {
   selectedChat: string | null;
   onSelectChat: (chatId: string) => void;
+  currentUserId: string;
 }
 
-// Mock data - replace with real data from Supabase
-const mockUsers = [
-  { id: '1', name: 'Alice Johnson', avatar: 'https://images.unsplash.com/photo-1494790108755-2616c24ba21b?w=50&h=50&fit=crop&crop=face', online: true, lastMessage: 'Hey! How are you doing?', timestamp: '2 min ago' },
-  { id: '2', name: 'Bob Smith', avatar: 'https://images.unsplash.com/photo-1599566150163-29194dcaad36?w=50&h=50&fit=crop&crop=face', online: false, lastMessage: 'See you tomorrow!', timestamp: '1 hour ago' },
-  { id: '3', name: 'Carol Davis', avatar: 'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=50&h=50&fit=crop&crop=face', online: true, lastMessage: 'That sounds great!', timestamp: '3 hours ago' },
-  { id: '4', name: 'David Wilson', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=50&h=50&fit=crop&crop=face', online: true, lastMessage: 'Can we reschedule?', timestamp: '1 day ago' },
-];
+interface Friend {
+  id: string;
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  online: boolean;
+  lastMessage?: string;
+  timestamp?: string;
+  conversation_id?: string;
+}
 
-const mockGroups = [
-  { id: 'group1', name: 'Design Team', avatar: '', members: 5, lastMessage: 'New designs uploaded', timestamp: '30 min ago' },
-  { id: 'group2', name: 'Project Alpha', avatar: '', members: 8, lastMessage: 'Meeting at 3 PM', timestamp: '2 hours ago' },
-];
-
-export const UserList = ({ selectedChat, onSelectChat }: UserListProps) => {
+export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserListProps) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'users' | 'groups'>('users');
+  const [activeTab, setActiveTab] = useState<'friends' | 'groups'>('friends');
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [showAddFriend, setShowAddFriend] = useState(false);
+  const [showFriendRequests, setShowFriendRequests] = useState(false);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const { toast } = useToast();
 
-  const filteredUsers = mockUsers.filter(user =>
-    user.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const fetchFriends = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('friendships')
+        .select(`
+          *,
+          user1:profiles!friendships_user1_id_fkey(id, username, avatar_url),
+          user2:profiles!friendships_user2_id_fkey(id, username, avatar_url)
+        `)
+        .or(`user1_id.eq.${currentUserId},user2_id.eq.${currentUserId}`);
 
-  const filteredGroups = mockGroups.filter(group =>
-    group.name.toLowerCase().includes(searchQuery.toLowerCase())
+      if (error) throw error;
+
+      const friendsData = data?.map((friendship: any) => {
+        const friend = friendship.user1_id === currentUserId ? friendship.user2 : friendship.user1;
+        return {
+          id: friendship.id,
+          user_id: friend.id,
+          username: friend.username,
+          avatar_url: friend.avatar_url,
+          online: Math.random() > 0.5, // Random online status for demo
+          lastMessage: "Click to start chatting",
+          timestamp: "now",
+        };
+      }) || [];
+
+      setFriends(friendsData);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to load friends",
+        description: error.message,
+      });
+    }
+  };
+
+  const fetchPendingRequests = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('friend_requests')
+        .select('id')
+        .eq('requested_id', currentUserId)
+        .eq('status', 'pending');
+
+      if (error) throw error;
+      setPendingRequestsCount(data?.length || 0);
+    } catch (error: any) {
+      console.error('Failed to fetch pending requests:', error);
+    }
+  };
+
+  const startConversation = async (friendUserId: string) => {
+    try {
+      // Check if conversation already exists
+      let { data: existingConversation, error: searchError } = await supabase
+        .from('conversation_participants')
+        .select(`
+          conversation_id,
+          conversations!inner(*)
+        `)
+        .eq('user_id', currentUserId);
+
+      if (searchError) throw searchError;
+
+      // Find conversation that includes both users
+      let conversationId = null;
+      
+      if (existingConversation) {
+        for (const participant of existingConversation) {
+          const { data: otherParticipants, error } = await supabase
+            .from('conversation_participants')
+            .select('user_id')
+            .eq('conversation_id', participant.conversation_id)
+            .neq('user_id', currentUserId);
+
+          if (error) continue;
+          
+          if (otherParticipants?.some(p => p.user_id === friendUserId)) {
+            conversationId = participant.conversation_id;
+            break;
+          }
+        }
+      }
+
+      // Create new conversation if none exists
+      if (!conversationId) {
+        const { data: newConversation, error: createError } = await supabase
+          .from('conversations')
+          .insert({})
+          .select()
+          .single();
+
+        if (createError) throw createError;
+        conversationId = newConversation.id;
+
+        // Add both users as participants
+        const { error: participantsError } = await supabase
+          .from('conversation_participants')
+          .insert([
+            { conversation_id: conversationId, user_id: currentUserId },
+            { conversation_id: conversationId, user_id: friendUserId }
+          ]);
+
+        if (participantsError) throw participantsError;
+      }
+
+      onSelectChat(conversationId);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to start conversation",
+        description: error.message,
+      });
+    }
+  };
+
+  useEffect(() => {
+    fetchFriends();
+    fetchPendingRequests();
+
+    // Set up real-time listeners
+    const friendRequestsChannel = supabase
+      .channel('friend-requests-changes')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'friend_requests',
+          filter: `requested_id=eq.${currentUserId}`,
+        },
+        () => {
+          fetchPendingRequests();
+        }
+      )
+      .subscribe();
+
+    const friendshipsChannel = supabase
+      .channel('friendships-changes')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'friendships',
+        },
+        () => {
+          fetchFriends();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      friendRequestsChannel.unsubscribe();
+      friendshipsChannel.unsubscribe();
+    };
+  }, [currentUserId]);
+
+  const filteredFriends = friends.filter(friend =>
+    friend.username.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -43,7 +205,7 @@ export const UserList = ({ selectedChat, onSelectChat }: UserListProps) => {
         <div className="relative">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" size={16} />
           <Input
-            placeholder="Search conversations..."
+            placeholder="Search friends..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
@@ -51,15 +213,39 @@ export const UserList = ({ selectedChat, onSelectChat }: UserListProps) => {
         </div>
       </div>
 
+      {/* Action Buttons */}
+      <div className="p-4 border-b border-white/10 space-y-2">
+        <Button
+          onClick={() => setShowAddFriend(true)}
+          className="w-full bg-hike-purple-500 hover:bg-hike-purple-600 text-white"
+        >
+          <UserPlus size={16} className="mr-2" />
+          Add Friends
+        </Button>
+        <Button
+          onClick={() => setShowFriendRequests(true)}
+          variant="outline"
+          className="w-full border-white/20 text-white hover:bg-white/10 relative"
+        >
+          <Bell size={16} className="mr-2" />
+          Friend Requests
+          {pendingRequestsCount > 0 && (
+            <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
+              {pendingRequestsCount}
+            </span>
+          )}
+        </Button>
+      </div>
+
       {/* Tabs */}
       <div className="flex border-b border-white/10">
         <Button
-          variant={activeTab === 'users' ? 'default' : 'ghost'}
-          className={`flex-1 rounded-none ${activeTab === 'users' ? 'bg-hike-purple-500 text-white' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
-          onClick={() => setActiveTab('users')}
+          variant={activeTab === 'friends' ? 'default' : 'ghost'}
+          className={`flex-1 rounded-none ${activeTab === 'friends' ? 'bg-hike-purple-500 text-white' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
+          onClick={() => setActiveTab('friends')}
         >
           <User size={16} className="mr-2" />
-          Users
+          Friends
         </Button>
         <Button
           variant={activeTab === 'groups' ? 'default' : 'ghost'}
@@ -73,79 +259,81 @@ export const UserList = ({ selectedChat, onSelectChat }: UserListProps) => {
 
       {/* List */}
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'users' ? (
+        {activeTab === 'friends' ? (
           <div className="space-y-1 p-2">
-            {filteredUsers.map((user, index) => (
-              <motion.div
-                key={user.id}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.3, delay: index * 0.1 }}
-                className={`p-3 rounded-xl cursor-pointer transition-all duration-200 hover:bg-white/10 ${
-                  selectedChat === user.id ? 'bg-hike-purple-500/30 border border-hike-purple-400/50' : ''
-                }`}
-                onClick={() => onSelectChat(user.id)}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="relative">
-                    <Avatar className="w-12 h-12">
-                      <AvatarImage src={user.avatar} alt={user.name} />
-                      <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
-                        {user.name.charAt(0)}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
-                      user.online ? 'bg-green-400' : 'bg-gray-400'
-                    }`} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-semibold text-white truncate">{user.name}</h3>
-                      <span className="text-xs text-white/50">{user.timestamp}</span>
+            <AnimatePresence>
+              {filteredFriends.map((friend, index) => (
+                <motion.div
+                  key={friend.id}
+                  initial={{ opacity: 0, x: -20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 20 }}
+                  transition={{ duration: 0.3, delay: index * 0.1 }}
+                  className={`p-3 rounded-xl cursor-pointer transition-all duration-200 hover:bg-white/10 ${
+                    selectedChat === friend.conversation_id ? 'bg-hike-purple-500/30 border border-hike-purple-400/50' : ''
+                  }`}
+                  onClick={() => startConversation(friend.user_id)}
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                >
+                  <div className="flex items-center space-x-3">
+                    <div className="relative">
+                      <Avatar className="w-12 h-12">
+                        <AvatarImage src={friend.avatar_url || ''} alt={friend.username} />
+                        <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
+                          {friend.username.charAt(0)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
+                        friend.online ? 'bg-green-400' : 'bg-gray-400'
+                      }`} />
                     </div>
-                    <p className="text-sm text-white/70 truncate">{user.lastMessage}</p>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-semibold text-white truncate">{friend.username}</h3>
+                        <span className="text-xs text-white/50">{friend.timestamp}</span>
+                      </div>
+                      <p className="text-sm text-white/70 truncate">{friend.lastMessage}</p>
+                    </div>
                   </div>
-                </div>
-              </motion.div>
-            ))}
+                </motion.div>
+              ))}
+            </AnimatePresence>
+            
+            {filteredFriends.length === 0 && (
+              <div className="text-center py-8">
+                <Users className="mx-auto mb-2 text-white/50" size={32} />
+                <p className="text-white/50 mb-4">No friends yet</p>
+                <Button
+                  onClick={() => setShowAddFriend(true)}
+                  className="bg-hike-purple-500 hover:bg-hike-purple-600"
+                >
+                  <UserPlus size={16} className="mr-2" />
+                  Add Friends
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="space-y-1 p-2">
-            {filteredGroups.map((group, index) => (
-              <motion.div
-                key={group.id}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.3, delay: index * 0.1 }}
-                className={`p-3 rounded-xl cursor-pointer transition-all duration-200 hover:bg-white/10 ${
-                  selectedChat === group.id ? 'bg-hike-purple-500/30 border border-hike-purple-400/50' : ''
-                }`}
-                onClick={() => onSelectChat(group.id)}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="w-12 h-12 rounded-full bg-gradient-to-r from-hike-orange-400 to-hike-pink-400 flex items-center justify-center">
-                    <Users size={20} className="text-white" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-semibold text-white truncate">{group.name}</h3>
-                      <span className="text-xs text-white/50">{group.timestamp}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm text-white/70 truncate">{group.lastMessage}</p>
-                      <span className="text-xs text-white/50">{group.members} members</span>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
+          <div className="text-center py-8">
+            <Users className="mx-auto mb-2 text-white/50" size={32} />
+            <p className="text-white/50">Groups coming soon!</p>
           </div>
         )}
       </div>
+
+      {/* Modals */}
+      <AddFriendModal
+        isOpen={showAddFriend}
+        onClose={() => setShowAddFriend(false)}
+        currentUserId={currentUserId}
+      />
+      
+      <FriendRequestsModal
+        isOpen={showFriendRequests}
+        onClose={() => setShowFriendRequests(false)}
+        currentUserId={currentUserId}
+      />
     </div>
   );
 };

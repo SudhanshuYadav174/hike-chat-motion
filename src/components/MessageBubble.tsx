@@ -1,13 +1,18 @@
 
 import { motion } from 'framer-motion';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Download, FileText } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 interface Message {
   id: string;
   text: string;
   sender: 'me' | 'other';
   timestamp: string;
-  avatar?: string;
+  avatar?: string | null;
+  messageType?: string;
+  fileUrl?: string;
+  fileName?: string;
 }
 
 interface MessageBubbleProps {
@@ -17,6 +22,57 @@ interface MessageBubbleProps {
 
 export const MessageBubble = ({ message, delay = 0 }: MessageBubbleProps) => {
   const isMe = message.sender === 'me';
+
+  const handleDownload = (url: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const renderMessageContent = () => {
+    if (message.messageType === 'image' && message.fileUrl) {
+      return (
+        <div className="space-y-2">
+          <img
+            src={message.fileUrl}
+            alt={message.fileName || 'Shared image'}
+            className="max-w-xs rounded-lg cursor-pointer"
+            onClick={() => window.open(message.fileUrl, '_blank')}
+          />
+          {message.text && <p className="text-sm leading-relaxed">{message.text}</p>}
+        </div>
+      );
+    }
+
+    if (message.messageType === 'file' && message.fileUrl) {
+      return (
+        <div className="space-y-2">
+          <div className="flex items-center space-x-2 p-2 bg-white/10 rounded-lg">
+            <FileText size={20} className="text-white/70" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-white truncate">{message.fileName || 'File'}</p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => handleDownload(message.fileUrl!, message.fileName || 'file')}
+              className="text-white/70 hover:text-white hover:bg-white/10"
+            >
+              <Download size={16} />
+            </Button>
+          </div>
+          {message.text !== message.fileName && message.text && (
+            <p className="text-sm leading-relaxed">{message.text}</p>
+          )}
+        </div>
+      );
+    }
+
+    return <p className="text-sm leading-relaxed">{message.text}</p>;
+  };
 
   return (
     <motion.div
@@ -47,7 +103,7 @@ export const MessageBubble = ({ message, delay = 0 }: MessageBubbleProps) => {
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
         >
-          <p className="text-sm leading-relaxed">{message.text}</p>
+          {renderMessageContent()}
         </motion.div>
         <div className={`text-xs text-white/50 mt-1 ${isMe ? 'text-right' : 'text-left'}`}>
           {message.timestamp}
