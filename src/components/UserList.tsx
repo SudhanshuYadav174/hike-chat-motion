@@ -38,6 +38,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
   const fetchFriends = async () => {
     try {
+      console.log('Fetching friends for user:', currentUserId);
       const { data, error } = await supabase
         .from('friendships')
         .select(`
@@ -47,7 +48,12 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         `)
         .or(`user1_id.eq.${currentUserId},user2_id.eq.${currentUserId}`);
 
-      if (error) throw error;
+      if (error) {
+        console.error('Friends fetch error:', error);
+        throw error;
+      }
+
+      console.log('Fetched friendships:', data);
 
       const friendsData = data?.map((friendship: any) => {
         const friend = friendship.user1_id === currentUserId ? friendship.user2 : friendship.user1;
@@ -62,8 +68,10 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         };
       }) || [];
 
+      console.log('Processed friends data:', friendsData);
       setFriends(friendsData);
     } catch (error: any) {
+      console.error('Failed to load friends:', error);
       toast({
         variant: "destructive",
         title: "Failed to load friends",
@@ -80,7 +88,11 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         .eq('requested_id', currentUserId)
         .eq('status', 'pending');
 
-      if (error) throw error;
+      if (error) {
+        console.error('Pending requests fetch error:', error);
+        throw error;
+      }
+      
       setPendingRequestsCount(data?.length || 0);
     } catch (error: any) {
       console.error('Failed to fetch pending requests:', error);
@@ -89,6 +101,8 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
   const startConversation = async (friendUserId: string) => {
     try {
+      console.log('Starting conversation with user:', friendUserId);
+      
       // Check if conversation already exists
       let { data: existingConversation, error: searchError } = await supabase
         .from('conversation_participants')
@@ -98,7 +112,10 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         `)
         .eq('user_id', currentUserId);
 
-      if (searchError) throw searchError;
+      if (searchError) {
+        console.error('Search conversation error:', searchError);
+        throw searchError;
+      }
 
       // Find conversation that includes both users
       let conversationId = null;
@@ -122,14 +139,20 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
       // Create new conversation if none exists
       if (!conversationId) {
+        console.log('Creating new conversation');
         const { data: newConversation, error: createError } = await supabase
           .from('conversations')
           .insert({})
           .select()
           .single();
 
-        if (createError) throw createError;
+        if (createError) {
+          console.error('Create conversation error:', createError);
+          throw createError;
+        }
+        
         conversationId = newConversation.id;
+        console.log('Created conversation:', conversationId);
 
         // Add both users as participants
         const { error: participantsError } = await supabase
@@ -139,11 +162,18 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
             { conversation_id: conversationId, user_id: friendUserId }
           ]);
 
-        if (participantsError) throw participantsError;
+        if (participantsError) {
+          console.error('Add participants error:', participantsError);
+          throw participantsError;
+        }
+        
+        console.log('Added participants to conversation');
       }
 
+      console.log('Opening conversation:', conversationId);
       onSelectChat(conversationId);
     } catch (error: any) {
+      console.error('Failed to start conversation:', error);
       toast({
         variant: "destructive",
         title: "Failed to start conversation",

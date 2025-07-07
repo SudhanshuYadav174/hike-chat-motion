@@ -49,6 +49,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
   const fetchMessages = async () => {
     try {
+      console.log('Fetching messages for conversation:', chatId);
       const { data, error } = await supabase
         .from('messages')
         .select(`
@@ -58,9 +59,15 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         .eq('conversation_id', chatId)
         .order('created_at', { ascending: true });
 
-      if (error) throw error;
+      if (error) {
+        console.error('Messages fetch error:', error);
+        throw error;
+      }
+      
+      console.log('Fetched messages:', data);
       setMessages(data || []);
     } catch (error: any) {
+      console.error('Failed to load messages:', error);
       toast({
         variant: "destructive",
         title: "Failed to load messages",
@@ -71,6 +78,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
   const fetchChatUser = async () => {
     try {
+      console.log('Fetching chat user for conversation:', chatId);
       // Get other participant in the conversation
       const { data: participants, error } = await supabase
         .from('conversation_participants')
@@ -81,7 +89,12 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         .eq('conversation_id', chatId)
         .neq('user_id', currentUserId);
 
-      if (error) throw error;
+      if (error) {
+        console.error('Participants fetch error:', error);
+        throw error;
+      }
+      
+      console.log('Fetched participants:', participants);
       
       if (participants && participants.length > 0) {
         const otherUser = participants[0];
@@ -102,6 +115,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     if (!newMessage.trim()) return;
 
     try {
+      console.log('Sending message:', newMessage);
       const { error } = await supabase
         .from('messages')
         .insert({
@@ -111,9 +125,15 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           message_type: 'text',
         });
 
-      if (error) throw error;
+      if (error) {
+        console.error('Send message error:', error);
+        throw error;
+      }
+      
       setNewMessage('');
+      console.log('Message sent successfully');
     } catch (error: any) {
+      console.error('Failed to send message:', error);
       toast({
         variant: "destructive",
         title: "Failed to send message",
@@ -127,6 +147,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     if (!file) return;
 
     try {
+      console.log('Uploading file:', file.name);
       const fileExt = file.name.split('.').pop();
       const fileName = `${Math.random()}.${fileExt}`;
       const filePath = `${currentUserId}/${fileName}`;
@@ -135,11 +156,16 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         .from('chat-files')
         .upload(filePath, file);
 
-      if (uploadError) throw uploadError;
+      if (uploadError) {
+        console.error('File upload error:', uploadError);
+        throw uploadError;
+      }
 
       const { data: { publicUrl } } = supabase.storage
         .from('chat-files')
         .getPublicUrl(filePath);
+
+      console.log('File uploaded, public URL:', publicUrl);
 
       const messageType = file.type.startsWith('image/') ? 'image' : 'file';
 
@@ -155,13 +181,18 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           file_size: file.size,
         });
 
-      if (messageError) throw messageError;
+      if (messageError) {
+        console.error('Message insert error:', messageError);
+        throw messageError;
+      }
 
+      console.log('File message sent successfully');
       toast({
         title: "File uploaded",
         description: "Your file has been shared successfully.",
       });
     } catch (error: any) {
+      console.error('File upload failed:', error);
       toast({
         variant: "destructive",
         title: "Upload failed",
@@ -179,6 +210,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
   useEffect(() => {
     if (chatId) {
+      console.log('Setting up chat for conversation:', chatId);
       fetchMessages();
       fetchChatUser();
 
@@ -193,13 +225,17 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             table: 'messages',
             filter: `conversation_id=eq.${chatId}`,
           },
-          () => {
-            fetchMessages();
+          (payload) => {
+            console.log('Real-time message received:', payload);
+            fetchMessages(); // Refresh messages when new one arrives
           }
         )
         .subscribe();
 
+      console.log('Real-time subscription set up');
+
       return () => {
+        console.log('Cleaning up real-time subscription');
         channel.unsubscribe();
       };
     }

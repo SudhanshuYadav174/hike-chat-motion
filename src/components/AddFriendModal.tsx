@@ -41,6 +41,7 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
       if (error) throw error;
       setSearchResults(data || []);
     } catch (error: any) {
+      console.error('Search error:', error);
       toast({
         variant: "destructive",
         title: "Search failed",
@@ -67,6 +68,7 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
         description: "Your friend request has been sent successfully.",
       });
     } catch (error: any) {
+      console.error('Friend request error:', error);
       toast({
         variant: "destructive",
         title: "Failed to send request",

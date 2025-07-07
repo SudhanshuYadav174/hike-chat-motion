@@ -33,6 +33,7 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
   const fetchFriendRequests = async () => {
     setLoading(true);
     try {
+      console.log('Fetching friend requests for user:', currentUserId);
       const { data, error } = await supabase
         .from('friend_requests')
         .select(`
@@ -50,9 +51,15 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
         .eq('status', 'pending')
         .order('created_at', { ascending: false });
 
-      if (error) throw error;
+      if (error) {
+        console.error('Friend requests fetch error:', error);
+        throw error;
+      }
+      
+      console.log('Fetched friend requests:', data);
       setFriendRequests(data || []);
     } catch (error: any) {
+      console.error('Failed to load requests:', error);
       toast({
         variant: "destructive",
         title: "Failed to load requests",
@@ -65,18 +72,25 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
 
   const handleFriendRequest = async (requestId: string, action: 'accepted' | 'rejected', requesterId: string) => {
     try {
+      console.log('Handling friend request:', requestId, action);
+      
       const { error: updateError } = await supabase
         .from('friend_requests')
         .update({ status: action, updated_at: new Date().toISOString() })
         .eq('id', requestId);
 
-      if (updateError) throw updateError;
+      if (updateError) {
+        console.error('Update friend request error:', updateError);
+        throw updateError;
+      }
 
       if (action === 'accepted') {
         // Create friendship
         const user1Id = currentUserId < requesterId ? currentUserId : requesterId;
         const user2Id = currentUserId < requesterId ? requesterId : currentUserId;
 
+        console.log('Creating friendship between:', user1Id, user2Id);
+        
         const { error: friendshipError } = await supabase
           .from('friendships')
           .insert({
@@ -84,7 +98,10 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
             user2_id: user2Id,
           });
 
-        if (friendshipError) throw friendshipError;
+        if (friendshipError) {
+          console.error('Create friendship error:', friendshipError);
+          throw friendshipError;
+        }
       }
 
       toast({
@@ -94,6 +111,7 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
 
       fetchFriendRequests();
     } catch (error: any) {
+      console.error('Action failed:', error);
       toast({
         variant: "destructive",
         title: "Action failed",
