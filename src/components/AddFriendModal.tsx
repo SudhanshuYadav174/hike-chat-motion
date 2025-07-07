@@ -54,14 +54,23 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
 
   const sendFriendRequest = async (userId: string) => {
     try {
-      const { error } = await supabase
-        .from('friend_requests')
-        .insert({
-          requester_id: currentUserId,
-          requested_id: userId,
-        });
+      // Use rpc or direct query with type assertion
+      const { error } = await supabase.rpc('send_friend_request', {
+        requester_id: currentUserId,
+        requested_id: userId,
+      }).single();
 
-      if (error) throw error;
+      if (error) {
+        // Fallback to direct insert if rpc doesn't exist
+        const { error: insertError } = await (supabase as any)
+          .from('friend_requests')
+          .insert({
+            requester_id: currentUserId,
+            requested_id: userId,
+          });
+        
+        if (insertError) throw insertError;
+      }
 
       toast({
         title: "Friend request sent!",
