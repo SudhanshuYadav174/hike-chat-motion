@@ -54,22 +54,19 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
 
   const sendFriendRequest = async (userId: string) => {
     try {
-      // Use rpc or direct query with type assertion
-      const { error } = await supabase.rpc('send_friend_request', {
-        requester_id: currentUserId,
-        requested_id: userId,
-      }).single();
+      console.log('Sending friend request from', currentUserId, 'to', userId);
+      
+      // Direct insert to friend_requests table with type assertion
+      const { error } = await (supabase as any)
+        .from('friend_requests')
+        .insert({
+          requester_id: currentUserId,
+          requested_id: userId,
+        });
 
       if (error) {
-        // Fallback to direct insert if rpc doesn't exist
-        const { error: insertError } = await (supabase as any)
-          .from('friend_requests')
-          .insert({
-            requester_id: currentUserId,
-            requested_id: userId,
-          });
-        
-        if (insertError) throw insertError;
+        console.error('Friend request error:', error);
+        throw error;
       }
 
       toast({
@@ -77,11 +74,11 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
         description: "Your friend request has been sent successfully.",
       });
     } catch (error: any) {
-      console.error('Friend request error:', error);
+      console.error('Failed to send friend request:', error);
       toast({
         variant: "destructive",
         title: "Failed to send request",
-        description: error.message,
+        description: error.message || "An error occurred while sending the friend request.",
       });
     }
   };
