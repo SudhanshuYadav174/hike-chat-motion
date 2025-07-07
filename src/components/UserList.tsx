@@ -50,7 +50,12 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
       if (error) {
         console.error('Friends fetch error:', error);
-        throw error;
+        toast({
+          variant: "destructive",
+          title: "Failed to load friends",
+          description: error.message,
+        });
+        return;
       }
 
       console.log('Fetched friendships:', data);
@@ -90,7 +95,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
       if (error) {
         console.error('Pending requests fetch error:', error);
-        throw error;
+        return;
       }
       
       setPendingRequestsCount(data?.length || 0);
