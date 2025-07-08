@@ -39,7 +39,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
   const fetchFriends = async () => {
     try {
       console.log('Fetching friends for user:', currentUserId);
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('friendships')
         .select(`
           *,
@@ -50,7 +50,6 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
       if (error) {
         console.error('Friends fetch error:', error);
-        // Fallback to empty array if table doesn't exist yet
         setFriends([]);
         return;
       }
@@ -80,7 +79,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
   const fetchPendingRequests = async () => {
     try {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('friend_requests')
         .select('id')
         .eq('requested_id', currentUserId)
@@ -104,7 +103,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
       console.log('Starting conversation with user:', friendUserId);
       
       // Check if conversation already exists
-      let { data: existingConversation, error: searchError } = await (supabase as any)
+      let { data: existingConversation, error: searchError } = await supabase
         .from('conversation_participants')
         .select(`
           conversation_id,
@@ -125,7 +124,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
       
       if (existingConversation) {
         for (const participant of existingConversation) {
-          const { data: otherParticipants, error } = await (supabase as any)
+          const { data: otherParticipants, error } = await supabase
             .from('conversation_participants')
             .select('user_id')
             .eq('conversation_id', participant.conversation_id)
@@ -143,7 +142,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
       // Create new conversation if none exists
       if (!conversationId) {
         console.log('Creating new conversation');
-        const { data: newConversation, error: createError } = await (supabase as any)
+        const { data: newConversation, error: createError } = await supabase
           .from('conversations')
           .insert({})
           .select()
@@ -161,7 +160,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         console.log('Created conversation:', conversationId);
 
         // Add both users as participants
-        const { error: participantsError } = await (supabase as any)
+        const { error: participantsError } = await supabase
           .from('conversation_participants')
           .insert([
             { conversation_id: conversationId, user_id: currentUserId },

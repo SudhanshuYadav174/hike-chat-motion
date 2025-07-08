@@ -51,22 +51,23 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Fetching messages for conversation:', chatId);
       
-      // Use fetch API to get messages
-      const response = await fetch(`https://rvwepyxwelddwkgoaerz.supabase.co/rest/v1/messages?conversation_id=eq.${chatId}&select=*,profiles!messages_sender_id_fkey(username,avatar_url)&order=created_at.asc`, {
-        headers: {
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ2d2VweXh3ZWxkZHdrZ29hZXJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE4MjA2MjMsImV4cCI6MjA2NzM5NjYyM30.cb2pF4Ni9pIoXuWvSEepokw_EAXSECewDen4xG3eHVw',
-          'Authorization': `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}`,
-        }
-      });
+      const { data, error } = await supabase
+        .from('messages')
+        .select(`
+          *,
+          profiles!messages_sender_id_fkey(username, avatar_url)
+        `)
+        .eq('conversation_id', chatId)
+        .order('created_at', { ascending: true });
 
-      if (response.ok) {
-        const data = await response.json();
-        console.log('Fetched messages:', data);
-        setMessages(data || []);
-      } else {
-        console.error('Messages fetch error:', response.status);
+      if (error) {
+        console.error('Messages fetch error:', error);
         setMessages([]);
+        return;
       }
+      
+      console.log('Fetched messages:', data);
+      setMessages(data || []);
     } catch (error: any) {
       console.error('Failed to load messages:', error);
       setMessages([]);
@@ -77,34 +78,35 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Fetching chat user for conversation:', chatId);
       
-      // Use fetch API to get conversation participants
-      const response = await fetch(`https://rvwepyxwelddwkgoaerz.supabase.co/rest/v1/conversation_participants?conversation_id=eq.${chatId}&user_id=neq.${currentUserId}&select=user_id,profiles!conversation_participants_user_id_fkey(username,avatar_url)`, {
-        headers: {
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ2d2VweXh3ZWxkZHdrZ29hZXJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE4MjA2MjMsImV4cCI6MjA2NzM5NjYyM30.cb2pF4Ni9pIoXuWvSEepokw_EAXSECewDen4xG3eHVw',
-          'Authorization': `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}`,
-        }
-      });
+      const { data: participants, error } = await supabase
+        .from('conversation_participants')
+        .select(`
+          user_id,
+          profiles!conversation_participants_user_id_fkey(username, avatar_url)
+        `)
+        .eq('conversation_id', chatId)
+        .neq('user_id', currentUserId);
 
-      if (response.ok) {
-        const participants = await response.json();
-        console.log('Fetched participants:', participants);
-        
-        if (participants && participants.length > 0) {
-          const otherUser = participants[0];
-          setChatUser({
-            username: otherUser.profiles?.username || 'Unknown User',
-            avatar_url: otherUser.profiles?.avatar_url || null,
-            online: Math.random() > 0.5, // Random online status for demo
-          });
-        } else {
-          setChatUser({
-            username: 'Demo User',
-            avatar_url: null,
-            online: true,
-          });
-        }
+      if (error) {
+        console.error('Participants fetch error:', error);
+        setChatUser({
+          username: 'Demo User',
+          avatar_url: null,
+          online: true,
+        });
+        return;
+      }
+
+      console.log('Fetched participants:', participants);
+      
+      if (participants && participants.length > 0) {
+        const otherUser = participants[0];
+        setChatUser({
+          username: otherUser.profiles?.username || 'Unknown User',
+          avatar_url: otherUser.profiles?.avatar_url || null,
+          online: Math.random() > 0.5, // Random online status for demo
+        });
       } else {
-        console.error('Participants fetch error:', response.status);
         setChatUser({
           username: 'Demo User',
           avatar_url: null,
@@ -129,33 +131,23 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Sending message:', newMessage);
       
-      // Use fetch API to send message
-      const response = await fetch(`https://rvwepyxwelddwkgoaerz.supabase.co/rest/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ2d2VweXh3ZWxkZHdrZ29hZXJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE4MjA2MjMsImV4cCI6MjA2NzM5NjYyM30.cb2pF4Ni9pIoXuWvSEepokw_EAXSECewDen4xG3eHVw',
-          'Authorization': `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}`,
-          'Prefer': 'return=minimal'
-        },
-        body: JSON.stringify({
+      const { error } = await supabase
+        .from('messages')
+        .insert({
           conversation_id: chatId,
           sender_id: currentUserId,
           content: newMessage,
           message_type: 'text',
-        })
-      });
+        });
 
-      if (response.ok) {
-        setNewMessage('');
-        console.log('Message sent successfully');
-        // Refresh messages to show the new one
-        fetchMessages();
-      } else {
-        const errorData = await response.text();
-        console.error('Send message error:', errorData);
-        throw new Error(`Failed to send message: ${response.status}`);
+      if (error) {
+        console.error('Send message error:', error);
+        throw error;
       }
+
+      setNewMessage('');
+      console.log('Message sent successfully');
+      // Message will be added via real-time subscription
     } catch (error: any) {
       console.error('Failed to send message:', error);
       toast({
@@ -193,36 +185,26 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
       const messageType = file.type.startsWith('image/') ? 'image' : 'file';
 
-      // Use fetch API to send file message
-      const response = await fetch(`https://rvwepyxwelddwkgoaerz.supabase.co/rest/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ2d2VweXh3ZWxkZHdrZ29hZXJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE4MjA2MjMsImV4cCI6MjA2NzM5NjYyM30.cb2pF4Ni9pIoXuWvSEepokw_EAXSECewDen4xG3eHVw',
-          'Authorization': `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}`,
-          'Prefer': 'return=minimal'
-        },
-        body: JSON.stringify({
+      const { error } = await supabase
+        .from('messages')
+        .insert({
           conversation_id: chatId,
           sender_id: currentUserId,
           content: file.name,
           message_type: messageType,
           file_url: publicUrl,
           file_name: file.name,
-          file_size: file.size,
-        })
-      });
-
-      if (response.ok) {
-        console.log('File message sent successfully');
-        toast({
-          title: "File uploaded",
-          description: "Your file has been shared successfully.",
         });
-        fetchMessages();
-      } else {
-        throw new Error(`Failed to send file message: ${response.status}`);
+
+      if (error) {
+        throw error;
       }
+
+      console.log('File message sent successfully');
+      toast({
+        title: "File uploaded",
+        description: "Your file has been shared successfully.",
+      });
     } catch (error: any) {
       console.error('File upload failed:', error);
       toast({
@@ -266,15 +248,9 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
       console.log('Real-time subscription set up');
 
-      // Set up polling as fallback for real-time updates
-      const interval = setInterval(() => {
-        fetchMessages();
-      }, 3000); // Poll every 3 seconds
-
       return () => {
         console.log('Cleaning up real-time subscription');
         channel.unsubscribe();
-        clearInterval(interval);
       };
     }
   }, [chatId]);

@@ -34,7 +34,7 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
     setLoading(true);
     try {
       console.log('Fetching friend requests for user:', currentUserId);
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('friend_requests')
         .select(`
           id,
@@ -53,7 +53,6 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
 
       if (error) {
         console.error('Friend requests fetch error:', error);
-        // Fallback to empty array if table doesn't exist yet
         setFriendRequests([]);
         return;
       }
@@ -72,9 +71,9 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
     try {
       console.log('Handling friend request:', requestId, action);
       
-      const { error: updateError } = await (supabase as any)
+      const { error: updateError } = await supabase
         .from('friend_requests')
-        .update({ status: action, updated_at: new Date().toISOString() })
+        .update({ status: action })
         .eq('id', requestId);
 
       if (updateError) {
@@ -89,7 +88,7 @@ export const FriendRequestsModal = ({ isOpen, onClose, currentUserId }: FriendRe
 
         console.log('Creating friendship between:', user1Id, user2Id);
         
-        const { error: friendshipError } = await (supabase as any)
+        const { error: friendshipError } = await supabase
           .from('friendships')
           .insert({
             user1_id: user1Id,
