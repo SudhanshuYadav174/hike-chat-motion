@@ -56,19 +56,29 @@ export const AddFriendModal = ({ isOpen, onClose, currentUserId }: AddFriendModa
     try {
       console.log('Sending friend request from', currentUserId, 'to', userId);
       
-      // Direct insert to friend_requests table with type assertion
-      const { error } = await (supabase as any)
-        .from('friend_requests')
-        .insert({
+      // Use fetch API to directly insert into friend_requests table
+      const response = await fetch(`https://rvwepyxwelddwkgoaerz.supabase.co/rest/v1/friend_requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ2d2VweXh3ZWxkZHdrZ29hZXJ6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE4MjA2MjMsImV4cCI6MjA2NzM5NjYyM30.cb2pF4Ni9pIoXuWvSEepokw_EAXSECewDen4xG3eHVw',
+          'Authorization': `Bearer ${(await supabase.auth.getSession()).data.session?.access_token}`,
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({
           requester_id: currentUserId,
           requested_id: userId,
-        });
+          status: 'pending'
+        })
+      });
 
-      if (error) {
-        console.error('Friend request error:', error);
-        throw error;
+      if (!response.ok) {
+        const errorData = await response.text();
+        console.error('Friend request API error:', errorData);
+        throw new Error(`Failed to send friend request: ${response.status}`);
       }
 
+      console.log('Friend request sent successfully');
       toast({
         title: "Friend request sent!",
         description: "Your friend request has been sent successfully.",
