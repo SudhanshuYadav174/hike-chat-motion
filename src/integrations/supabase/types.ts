@@ -211,7 +211,12 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      get_user_conversations: {
+        Args: { user_uuid: string }
+        Returns: {
+          conversation_id: string
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never

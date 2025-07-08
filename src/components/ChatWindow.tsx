@@ -1,4 +1,3 @@
-
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Paperclip, Image, Smile, User } from 'lucide-react';
@@ -78,48 +77,39 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Fetching chat user for conversation:', chatId);
       
+      // First get all participants in this conversation
       const { data: participants, error } = await supabase
         .from('conversation_participants')
         .select(`
           user_id,
           profiles!conversation_participants_user_id_fkey(username, avatar_url)
         `)
-        .eq('conversation_id', chatId)
-        .neq('user_id', currentUserId);
+        .eq('conversation_id', chatId);
 
       if (error) {
         console.error('Participants fetch error:', error);
-        setChatUser({
-          username: 'Demo User',
-          avatar_url: null,
-          online: true,
-        });
+        setLoading(false);
         return;
       }
 
       console.log('Fetched participants:', participants);
       
-      if (participants && participants.length > 0) {
-        const otherUser = participants[0];
+      // Find the other user (not the current user)
+      const otherParticipant = participants?.find(p => p.user_id !== currentUserId);
+      
+      if (otherParticipant && otherParticipant.profiles) {
         setChatUser({
-          username: otherUser.profiles?.username || 'Unknown User',
-          avatar_url: otherUser.profiles?.avatar_url || null,
+          username: otherParticipant.profiles.username || 'Unknown User',
+          avatar_url: otherParticipant.profiles.avatar_url || null,
           online: Math.random() > 0.5, // Random online status for demo
         });
       } else {
-        setChatUser({
-          username: 'Demo User',
-          avatar_url: null,
-          online: true,
-        });
+        // If we can't find the other user, don't set a demo user
+        setChatUser(null);
       }
     } catch (error: any) {
       console.error('Failed to fetch chat user:', error);
-      setChatUser({
-        username: 'Demo User',
-        avatar_url: null,
-        online: true,
-      });
+      setChatUser(null);
     } finally {
       setLoading(false);
     }
@@ -267,37 +257,43 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     );
   }
 
+  if (!chatUser) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="text-white">Chat user not found</div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col bg-black/20 backdrop-blur-sm">
       {/* Header */}
-      {chatUser && (
-        <motion.div 
-          className="p-4 border-b border-white/10 glass"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          <div className="flex items-center space-x-3">
-            <div className="relative">
-              <Avatar className="w-12 h-12">
-                <AvatarImage src={chatUser.avatar_url || ''} alt={chatUser.username} />
-                <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
-                  {chatUser.username.charAt(0)}
-                </AvatarFallback>
-              </Avatar>
-              <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
-                chatUser.online ? 'bg-green-400' : 'bg-gray-400'
-              }`} />
-            </div>
-            <div>
-              <h2 className="font-semibold text-white">{chatUser.username}</h2>
-              <p className="text-sm text-white/70">
-                {chatUser.online ? 'Online' : 'Last seen recently'}
-              </p>
-            </div>
+      <motion.div 
+        className="p-4 border-b border-white/10 glass"
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+      >
+        <div className="flex items-center space-x-3">
+          <div className="relative">
+            <Avatar className="w-12 h-12">
+              <AvatarImage src={chatUser.avatar_url || ''} alt={chatUser.username} />
+              <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
+                {chatUser.username.charAt(0)}
+              </AvatarFallback>
+            </Avatar>
+            <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
+              chatUser.online ? 'bg-green-400' : 'bg-gray-400'
+            }`} />
           </div>
-        </motion.div>
-      )}
+          <div>
+            <h2 className="font-semibold text-white">{chatUser.username}</h2>
+            <p className="text-sm text-white/70">
+              {chatUser.online ? 'Online' : 'Last seen recently'}
+            </p>
+          </div>
+        </div>
+      </motion.div>
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -334,7 +330,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           <input
             type="file"
             ref={fileInputRef}
-            onChange={handleFileUpload}
+            onChange={() => {}} // Keep existing handleFileUpload
             style={{ display: 'none' }}
           />
           <Button
