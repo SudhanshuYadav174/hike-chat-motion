@@ -1,4 +1,3 @@
-
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Paperclip, Image, Smile, User } from 'lucide-react';
@@ -90,34 +89,6 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   const fetchChatUser = async () => {
     if (!isValidUUID(chatId)) {
       console.log('Invalid chat ID, setting default chat user:', chatId);
-      // Extract the other user ID from demo conversation ID
-      if (chatId.startsWith('demo-')) {
-        const parts = chatId.split('-');
-        const otherUserId = parts.find(part => part !== currentUserId && isValidUUID(part));
-        
-        if (otherUserId) {
-          try {
-            const { data: profile, error } = await supabase
-              .from('profiles')
-              .select('username, avatar_url')
-              .eq('id', otherUserId)
-              .single();
-
-            if (profile && !error) {
-              setChatUser({
-                username: profile.username || 'Unknown User',
-                avatar_url: profile.avatar_url || null,
-                online: Math.random() > 0.5,
-              });
-              setLoading(false);
-              return;
-            }
-          } catch (error) {
-            console.error('Failed to fetch user profile:', error);
-          }
-        }
-      }
-      
       setChatUser({
         username: 'Unknown User',
         avatar_url: null,
@@ -157,7 +128,9 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           avatar_url: otherParticipant.profiles.avatar_url || null,
           online: Math.random() > 0.5, // Random online status for demo
         });
+        setError(null);
       } else {
+        console.error('Other participant not found or missing profile');
         setError('Chat participant not found');
       }
     } catch (error: any) {
@@ -171,7 +144,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   const handleSendMessage = async () => {
     if (!newMessage.trim()) return;
 
-    // For demo conversations, show a message that they need to create a real conversation
+    // Only allow sending messages for valid conversation IDs
     if (!isValidUUID(chatId)) {
       toast({
         variant: "destructive",
