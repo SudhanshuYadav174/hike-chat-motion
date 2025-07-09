@@ -102,28 +102,22 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
     try {
       console.log('Starting conversation with user:', friendUserId);
       
-      // Check if conversation already exists
-      let { data: existingConversation, error: searchError } = await supabase
+      // First, check if a conversation already exists between these two users
+      const { data: existingParticipants, error: searchError } = await supabase
         .from('conversation_participants')
-        .select(`
-          conversation_id,
-          conversations!inner(*)
-        `)
+        .select('conversation_id')
         .eq('user_id', currentUserId);
 
       if (searchError) {
         console.error('Search conversation error:', searchError);
-        // Create a demo conversation for now
-        const demoConversationId = `demo-${currentUserId}-${friendUserId}`;
-        onSelectChat(demoConversationId);
-        return;
+        throw searchError;
       }
 
-      // Find conversation that includes both users
       let conversationId = null;
-      
-      if (existingConversation) {
-        for (const participant of existingConversation) {
+
+      // Check each conversation to see if the friend is also a participant
+      if (existingParticipants && existingParticipants.length > 0) {
+        for (const participant of existingParticipants) {
           const { data: otherParticipants, error } = await supabase
             .from('conversation_participants')
             .select('user_id')
@@ -142,6 +136,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
       // Create new conversation if none exists
       if (!conversationId) {
         console.log('Creating new conversation');
+        
         const { data: newConversation, error: createError } = await supabase
           .from('conversations')
           .insert({})
@@ -150,10 +145,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
         if (createError) {
           console.error('Create conversation error:', createError);
-          // Fallback to demo conversation
-          const demoConversationId = `demo-${currentUserId}-${friendUserId}`;
-          onSelectChat(demoConversationId);
-          return;
+          throw createError;
         }
         
         conversationId = newConversation.id;
@@ -169,18 +161,26 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
         if (participantsError) {
           console.error('Add participants error:', participantsError);
+          throw participantsError;
         }
         
         console.log('Added participants to conversation');
+        
+        toast({
+          title: "Conversation created",
+          description: "You can now start chatting!",
+        });
       }
 
       console.log('Opening conversation:', conversationId);
       onSelectChat(conversationId);
     } catch (error: any) {
       console.error('Failed to start conversation:', error);
-      // Fallback to demo conversation
-      const demoConversationId = `demo-${currentUserId}-${friendUserId}`;
-      onSelectChat(demoConversationId);
+      toast({
+        variant: "destructive",
+        title: "Failed to create conversation",
+        description: error.message || "Please try again",
+      });
     }
   };
 

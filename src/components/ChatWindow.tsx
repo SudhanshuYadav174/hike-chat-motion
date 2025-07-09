@@ -1,3 +1,4 @@
+
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Paperclip, Image, Smile, User } from 'lucide-react';
@@ -38,6 +39,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   const [newMessage, setNewMessage] = useState('');
   const [chatUser, setChatUser] = useState<ChatUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
@@ -46,7 +48,19 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  // Check if chatId is a valid UUID
+  const isValidUUID = (id: string) => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    return uuidRegex.test(id);
+  };
+
   const fetchMessages = async () => {
+    if (!isValidUUID(chatId)) {
+      console.log('Invalid chat ID, skipping message fetch:', chatId);
+      setMessages([]);
+      return;
+    }
+
     try {
       console.log('Fetching messages for conversation:', chatId);
       
@@ -74,6 +88,45 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   };
 
   const fetchChatUser = async () => {
+    if (!isValidUUID(chatId)) {
+      console.log('Invalid chat ID, setting default chat user:', chatId);
+      // Extract the other user ID from demo conversation ID
+      if (chatId.startsWith('demo-')) {
+        const parts = chatId.split('-');
+        const otherUserId = parts.find(part => part !== currentUserId && isValidUUID(part));
+        
+        if (otherUserId) {
+          try {
+            const { data: profile, error } = await supabase
+              .from('profiles')
+              .select('username, avatar_url')
+              .eq('id', otherUserId)
+              .single();
+
+            if (profile && !error) {
+              setChatUser({
+                username: profile.username || 'Unknown User',
+                avatar_url: profile.avatar_url || null,
+                online: Math.random() > 0.5,
+              });
+              setLoading(false);
+              return;
+            }
+          } catch (error) {
+            console.error('Failed to fetch user profile:', error);
+          }
+        }
+      }
+      
+      setChatUser({
+        username: 'Unknown User',
+        avatar_url: null,
+        online: false,
+      });
+      setLoading(false);
+      return;
+    }
+
     try {
       console.log('Fetching chat user for conversation:', chatId);
       
@@ -88,6 +141,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
       if (error) {
         console.error('Participants fetch error:', error);
+        setError('Failed to load chat participants');
         setLoading(false);
         return;
       }
@@ -104,12 +158,11 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           online: Math.random() > 0.5, // Random online status for demo
         });
       } else {
-        // If we can't find the other user, don't set a demo user
-        setChatUser(null);
+        setError('Chat participant not found');
       }
     } catch (error: any) {
       console.error('Failed to fetch chat user:', error);
-      setChatUser(null);
+      setError('Failed to load chat user');
     } finally {
       setLoading(false);
     }
@@ -117,6 +170,16 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
   const handleSendMessage = async () => {
     if (!newMessage.trim()) return;
+
+    // For demo conversations, show a message that they need to create a real conversation
+    if (!isValidUUID(chatId)) {
+      toast({
+        variant: "destructive",
+        title: "Cannot send message",
+        description: "Please create a proper conversation first.",
+      });
+      return;
+    }
 
     try {
       console.log('Sending message:', newMessage);
@@ -151,6 +214,15 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    if (!isValidUUID(chatId)) {
+      toast({
+        variant: "destructive",
+        title: "Cannot upload file",
+        description: "Please create a proper conversation first.",
+      });
+      return;
+    }
 
     try {
       console.log('Uploading file:', file.name);
@@ -215,35 +287,38 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   useEffect(() => {
     if (chatId) {
       console.log('Setting up chat for conversation:', chatId);
+      setError(null);
       fetchMessages();
       fetchChatUser();
 
-      // Set up real-time subscription for messages
-      const channel = supabase
-        .channel(`messages-${chatId}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'messages',
-            filter: `conversation_id=eq.${chatId}`,
-          },
-          (payload) => {
-            console.log('Real-time message received:', payload);
-            fetchMessages(); // Refresh messages when new one arrives
-          }
-        )
-        .subscribe();
+      // Only set up real-time subscription for valid UUIDs
+      if (isValidUUID(chatId)) {
+        const channel = supabase
+          .channel(`messages-${chatId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'messages',
+              filter: `conversation_id=eq.${chatId}`,
+            },
+            (payload) => {
+              console.log('Real-time message received:', payload);
+              fetchMessages(); // Refresh messages when new one arrives
+            }
+          )
+          .subscribe();
 
-      console.log('Real-time subscription set up');
+        console.log('Real-time subscription set up');
 
-      return () => {
-        console.log('Cleaning up real-time subscription');
-        channel.unsubscribe();
-      };
+        return () => {
+          console.log('Cleaning up real-time subscription');
+          channel.unsubscribe();
+        };
+      }
     }
-  }, [chatId]);
+  }, [chatId, currentUserId]);
 
   useEffect(() => {
     scrollToBottom();
@@ -257,10 +332,24 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     );
   }
 
+  if (error) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="text-white text-center">
+          <p className="text-red-400 mb-2">{error}</p>
+          <p className="text-sm text-white/70">Please try selecting the conversation again</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!chatUser) {
     return (
       <div className="h-full flex items-center justify-center">
-        <div className="text-white">Chat user not found</div>
+        <div className="text-white text-center">
+          <p className="text-red-400 mb-2">Chat user not found</p>
+          <p className="text-sm text-white/70">Please try selecting the conversation again</p>
+        </div>
       </div>
     );
   }
@@ -316,6 +405,14 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           ))}
         </AnimatePresence>
         
+        {!isValidUUID(chatId) && (
+          <div className="text-center py-4">
+            <p className="text-white/70 text-sm">
+              This is a preview. Create a proper conversation to send messages.
+            </p>
+          </div>
+        )}
+        
         <div ref={messagesEndRef} />
       </div>
 
@@ -330,7 +427,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           <input
             type="file"
             ref={fileInputRef}
-            onChange={() => {}} // Keep existing handleFileUpload
+            onChange={handleFileUpload}
             style={{ display: 'none' }}
           />
           <Button
@@ -338,6 +435,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             size="icon"
             className="text-white/70 hover:text-white hover:bg-white/10"
             onClick={() => fileInputRef.current?.click()}
+            disabled={!isValidUUID(chatId)}
           >
             <Paperclip size={20} />
           </Button>
@@ -346,21 +444,24 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             size="icon"
             className="text-white/70 hover:text-white hover:bg-white/10"
             onClick={() => fileInputRef.current?.click()}
+            disabled={!isValidUUID(chatId)}
           >
             <Image size={20} />
           </Button>
           <div className="flex-1 relative">
             <Input
-              placeholder="Type a message..."
+              placeholder={isValidUUID(chatId) ? "Type a message..." : "Create a conversation to start chatting..."}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
               onKeyPress={handleKeyPress}
+              disabled={!isValidUUID(chatId)}
               className="glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400 pr-12"
             />
             <Button
               variant="ghost"
               size="icon"
               className="absolute right-1 top-1/2 transform -translate-y-1/2 text-white/70 hover:text-white"
+              disabled={!isValidUUID(chatId)}
             >
               <Smile size={18} />
             </Button>
@@ -368,7 +469,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
           <motion.div whileTap={{ scale: 0.95 }}>
             <Button
               onClick={handleSendMessage}
-              disabled={!newMessage.trim()}
+              disabled={!newMessage.trim() || !isValidUUID(chatId)}
               className="bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 hover:from-hike-purple-600 hover:to-hike-pink-600 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send size={18} />
