@@ -1,3 +1,4 @@
+
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, User, Users, UserPlus, Bell } from 'lucide-react';
@@ -145,6 +146,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
       console.log('Creating new conversation');
       
+      // Create conversation with explicit logging
       const { data: newConversation, error: createError } = await supabase
         .from('conversations')
         .insert({})
@@ -152,12 +154,17 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         .single();
 
       if (createError) {
-        console.error('Create conversation error:', createError);
+        console.error('Create conversation error details:', {
+          message: createError.message,
+          details: createError.details,
+          hint: createError.hint,
+          code: createError.code
+        });
         throw createError;
       }
       
       const conversationId = newConversation.id;
-      console.log('Created conversation:', conversationId);
+      console.log('Successfully created conversation:', conversationId);
 
       // Add both users as participants
       const { error: participantsError } = await supabase
@@ -172,7 +179,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
         throw participantsError;
       }
       
-      console.log('Added participants to conversation');
+      console.log('Added participants to conversation successfully');
       
       toast({
         title: "Conversation created",
