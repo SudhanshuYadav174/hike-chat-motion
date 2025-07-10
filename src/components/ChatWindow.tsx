@@ -360,7 +360,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             </Button>
           </motion.div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
