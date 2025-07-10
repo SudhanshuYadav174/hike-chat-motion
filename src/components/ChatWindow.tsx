@@ -1,3 +1,4 @@
+
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Paperclip, Image, Smile, User } from 'lucide-react';
@@ -184,72 +185,6 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     }
   };
 
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    if (!isValidUUID(chatId)) {
-      toast({
-        variant: "destructive",
-        title: "Cannot upload file",
-        description: "Please create a proper conversation first.",
-      });
-      return;
-    }
-
-    try {
-      console.log('Uploading file:', file.name);
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${Math.random()}.${fileExt}`;
-      const filePath = `${currentUserId}/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('chat-files')
-        .upload(filePath, file);
-
-      if (uploadError) {
-        console.error('File upload error:', uploadError);
-        throw uploadError;
-      }
-
-      const { data: { publicUrl } } = supabase.storage
-        .from('chat-files')
-        .getPublicUrl(filePath);
-
-      console.log('File uploaded, public URL:', publicUrl);
-
-      const messageType = file.type.startsWith('image/') ? 'image' : 'file';
-
-      const { error } = await supabase
-        .from('messages')
-        .insert({
-          conversation_id: chatId,
-          sender_id: currentUserId,
-          content: file.name,
-          message_type: messageType,
-          file_url: publicUrl,
-          file_name: file.name,
-        });
-
-      if (error) {
-        throw error;
-      }
-
-      console.log('File message sent successfully');
-      toast({
-        title: "File uploaded",
-        description: "Your file has been shared successfully.",
-      });
-    } catch (error: any) {
-      console.error('File upload failed:', error);
-      toast({
-        variant: "destructive",
-        title: "Upload failed",
-        description: error.message,
-      });
-    }
-  };
-
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -397,30 +332,6 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         transition={{ duration: 0.3, delay: 0.2 }}
       >
         <div className="flex items-center space-x-2">
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileUpload}
-            style={{ display: 'none' }}
-          />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-white/70 hover:text-white hover:bg-white/10"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!isValidUUID(chatId)}
-          >
-            <Paperclip size={20} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-white/70 hover:text-white hover:bg-white/10"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!isValidUUID(chatId)}
-          >
-            <Image size={20} />
-          </Button>
           <div className="flex-1 relative">
             <Input
               placeholder={isValidUUID(chatId) ? "Type a message..." : "Create a conversation to start chatting..."}
@@ -449,7 +360,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             </Button>
           </motion.div>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

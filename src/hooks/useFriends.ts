@@ -105,9 +105,9 @@ export const useFriends = (currentUserId: string) => {
         return;
       }
 
-      console.log('Creating new conversation');
+      console.log('Creating new conversation between users:', currentUserId, 'and', friendUserId);
       
-      // Create conversation with explicit logging
+      // Create conversation - this should now work with the fixed RLS policies
       const { data: newConversation, error: createError } = await supabase
         .from('conversations')
         .insert({})
@@ -115,13 +115,8 @@ export const useFriends = (currentUserId: string) => {
         .single();
 
       if (createError) {
-        console.error('Create conversation error details:', {
-          message: createError.message,
-          details: createError.details,
-          hint: createError.hint,
-          code: createError.code
-        });
-        throw createError;
+        console.error('Create conversation error:', createError);
+        throw new Error(`Failed to create conversation: ${createError.message}`);
       }
       
       const conversationId = newConversation.id;
@@ -137,7 +132,7 @@ export const useFriends = (currentUserId: string) => {
 
       if (participantsError) {
         console.error('Add participants error:', participantsError);
-        throw participantsError;
+        throw new Error(`Failed to add participants: ${participantsError.message}`);
       }
       
       console.log('Added participants to conversation successfully');
