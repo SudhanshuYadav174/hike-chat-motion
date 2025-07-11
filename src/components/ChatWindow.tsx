@@ -1,4 +1,3 @@
-
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, User, X } from 'lucide-react';
@@ -90,7 +89,16 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       }
       
       console.log('Fetched messages:', data);
-      setMessages(data || []);
+      
+      // Transform the data to match our Message interface
+      const transformedMessages = data?.map(msg => ({
+        ...msg,
+        reply_message: Array.isArray(msg.reply_message) && msg.reply_message.length > 0 
+          ? msg.reply_message[0] 
+          : msg.reply_message
+      })) || [];
+      
+      setMessages(transformedMessages);
     } catch (error: any) {
       console.error('Failed to load messages:', error);
       setMessages([]);
