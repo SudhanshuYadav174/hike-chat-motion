@@ -71,42 +71,36 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Fetching messages for conversation:', chatId);
       
-      const { data, error } = await supabase
+      // First, fetch all messages for this conversation
+      const { data: messagesData, error: messagesError } = await supabase
         .from('messages')
         .select(`
           *,
-          profiles!messages_sender_id_fkey(username, avatar_url),
-          reply_message:messages!messages_reply_to_fkey(id, content)
+          profiles!messages_sender_id_fkey(username, avatar_url)
         `)
         .eq('conversation_id', chatId)
         .is('deleted_at', null)
         .order('created_at', { ascending: true });
 
-      if (error) {
-        console.error('Messages fetch error:', error);
+      if (messagesError) {
+        console.error('Messages fetch error:', messagesError);
         setMessages([]);
         return;
       }
       
-      console.log('Fetched messages:', data);
+      console.log('Fetched messages:', messagesData);
       
-      // Transform the data to match our Message interface
-      const transformedMessages: Message[] = data?.map(msg => {
-        // Handle reply_message properly with type assertions
+      // Transform the data and handle reply messages
+      const transformedMessages: Message[] = messagesData?.map(msg => {
         let replyMessage: { id: string; content: string; } | undefined;
         
-        if (msg.reply_message) {
-          if (Array.isArray(msg.reply_message) && msg.reply_message.length > 0) {
-            const replyMsg = msg.reply_message[0] as { id: string; content: string; };
+        // If this message is a reply, find the original message
+        if (msg.reply_to) {
+          const originalMessage = messagesData.find(m => m.id === msg.reply_to);
+          if (originalMessage) {
             replyMessage = {
-              id: replyMsg.id,
-              content: replyMsg.content,
-            };
-          } else if (!Array.isArray(msg.reply_message)) {
-            const replyMsg = msg.reply_message as { id: string; content: string; };
-            replyMessage = {
-              id: replyMsg.id,
-              content: replyMsg.content,
+              id: originalMessage.id,
+              content: originalMessage.content,
             };
           }
         }
