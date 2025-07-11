@@ -91,11 +91,31 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       console.log('Fetched messages:', data);
       
       // Transform the data to match our Message interface
-      const transformedMessages = data?.map(msg => ({
-        ...msg,
+      const transformedMessages: Message[] = data?.map(msg => ({
+        id: msg.id,
+        content: msg.content,
+        sender_id: msg.sender_id,
+        message_type: msg.message_type,
+        file_url: msg.file_url || undefined,
+        file_name: msg.file_name || undefined,
+        created_at: msg.created_at,
+        reply_to: msg.reply_to || undefined,
+        deleted_at: msg.deleted_at || undefined,
+        profiles: {
+          username: msg.profiles?.username || 'Unknown User',
+          avatar_url: msg.profiles?.avatar_url || null,
+        },
         reply_message: Array.isArray(msg.reply_message) && msg.reply_message.length > 0 
-          ? msg.reply_message[0] 
-          : msg.reply_message
+          ? {
+              id: msg.reply_message[0].id,
+              content: msg.reply_message[0].content,
+            }
+          : msg.reply_message && !Array.isArray(msg.reply_message)
+          ? {
+              id: msg.reply_message.id,
+              content: msg.reply_message.content,
+            }
+          : undefined
       })) || [];
       
       setMessages(transformedMessages);
