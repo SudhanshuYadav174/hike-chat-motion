@@ -91,32 +91,41 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       console.log('Fetched messages:', data);
       
       // Transform the data to match our Message interface
-      const transformedMessages: Message[] = data?.map(msg => ({
-        id: msg.id,
-        content: msg.content,
-        sender_id: msg.sender_id,
-        message_type: msg.message_type,
-        file_url: msg.file_url || undefined,
-        file_name: msg.file_name || undefined,
-        created_at: msg.created_at,
-        reply_to: msg.reply_to || undefined,
-        deleted_at: msg.deleted_at || undefined,
-        profiles: {
-          username: msg.profiles?.username || 'Unknown User',
-          avatar_url: msg.profiles?.avatar_url || null,
-        },
-        reply_message: Array.isArray(msg.reply_message) && msg.reply_message.length > 0 
-          ? {
+      const transformedMessages: Message[] = data?.map(msg => {
+        // Handle reply_message properly
+        let replyMessage: { id: string; content: string; } | undefined;
+        
+        if (msg.reply_message) {
+          if (Array.isArray(msg.reply_message) && msg.reply_message.length > 0) {
+            replyMessage = {
               id: msg.reply_message[0].id,
               content: msg.reply_message[0].content,
-            }
-          : msg.reply_message && !Array.isArray(msg.reply_message)
-          ? {
+            };
+          } else if (!Array.isArray(msg.reply_message)) {
+            replyMessage = {
               id: msg.reply_message.id,
               content: msg.reply_message.content,
-            }
-          : undefined
-      })) || [];
+            };
+          }
+        }
+
+        return {
+          id: msg.id,
+          content: msg.content,
+          sender_id: msg.sender_id,
+          message_type: msg.message_type,
+          file_url: msg.file_url || undefined,
+          file_name: msg.file_name || undefined,
+          created_at: msg.created_at,
+          reply_to: msg.reply_to || undefined,
+          deleted_at: msg.deleted_at || undefined,
+          profiles: {
+            username: msg.profiles?.username || 'Unknown User',
+            avatar_url: msg.profiles?.avatar_url || null,
+          },
+          reply_message: replyMessage
+        };
+      }) || [];
       
       setMessages(transformedMessages);
     } catch (error: any) {
