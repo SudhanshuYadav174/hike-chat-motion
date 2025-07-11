@@ -326,6 +326,8 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
       // Only set up real-time subscription for valid UUIDs
       if (isValidUUID(chatId)) {
+        console.log('Setting up real-time subscription for chat:', chatId);
+        
         const channel = supabase
           .channel(`messages-${chatId}`)
           .on(
@@ -336,14 +338,76 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
               table: 'messages',
               filter: `conversation_id=eq.${chatId}`,
             },
-            (payload) => {
-              console.log('Real-time message received:', payload);
-              fetchMessages(); // Refresh messages when new one arrives
+            async (payload) => {
+              console.log('Real-time INSERT received:', payload);
+              
+              // Fetch the complete message with profile data
+              const { data: newMessageData, error } = await supabase
+                .from('messages')
+                .select(`
+                  *,
+                  profiles!messages_sender_id_fkey(username, avatar_url)
+                `)
+                .eq('id', payload.new.id)
+                .single();
+
+              if (!error && newMessageData) {
+                const transformedMessage: Message = {
+                  id: newMessageData.id,
+                  content: newMessageData.content,
+                  sender_id: newMessageData.sender_id,
+                  message_type: newMessageData.message_type,
+                  file_url: newMessageData.file_url || undefined,
+                  file_name: newMessageData.file_name || undefined,
+                  created_at: newMessageData.created_at,
+                  reply_to: newMessageData.reply_to || undefined,
+                  deleted_at: newMessageData.deleted_at || undefined,
+                  profiles: {
+                    username: newMessageData.profiles?.username || 'Unknown User',
+                    avatar_url: newMessageData.profiles?.avatar_url || null,
+                  },
+                };
+
+                // Handle reply message
+                if (newMessageData.reply_to) {
+                  setMessages(currentMessages => {
+                    const originalMessage = currentMessages.find(m => m.id === newMessageData.reply_to);
+                    if (originalMessage) {
+                      transformedMessage.reply_message = {
+                        id: originalMessage.id,
+                        content: originalMessage.content,
+                      };
+                    }
+                    return [...currentMessages, transformedMessage];
+                  });
+                } else {
+                  setMessages(currentMessages => [...currentMessages, transformedMessage]);
+                }
+              }
             }
           )
-          .subscribe();
-
-        console.log('Real-time subscription set up');
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'messages',
+              filter: `conversation_id=eq.${chatId}`,
+            },
+            (payload) => {
+              console.log('Real-time UPDATE received:', payload);
+              
+              // Handle message updates (like deletions)
+              if (payload.new.deleted_at) {
+                setMessages(currentMessages => 
+                  currentMessages.filter(m => m.id !== payload.new.id)
+                );
+              }
+            }
+          )
+          .subscribe((status) => {
+            console.log('Real-time subscription status:', status);
+          });
 
         return () => {
           console.log('Cleaning up real-time subscription');
@@ -389,52 +453,52 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
 
   return (
     <div className="h-full flex flex-col bg-black/20 backdrop-blur-sm">
-      {/* Header */}
+      {/* Header - Improved responsive design */}
       <motion.div 
-        className="p-4 border-b border-white/10 glass"
+        className="p-3 sm:p-4 border-b border-white/10 glass"
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
         <div className="flex items-center space-x-3">
           <div className="relative">
-            <Avatar className="w-12 h-12">
+            <Avatar className="w-10 h-10 sm:w-12 sm:h-12">
               <AvatarImage src={chatUser.avatar_url || ''} alt={chatUser.username} />
-              <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white">
+              <AvatarFallback className="bg-gradient-to-r from-hike-purple-400 to-hike-pink-400 text-white text-sm">
                 {chatUser.username.charAt(0)}
               </AvatarFallback>
             </Avatar>
-            <div className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-background ${
+            <div className={`absolute -bottom-1 -right-1 w-3 h-3 sm:w-4 sm:h-4 rounded-full border-2 border-background ${
               chatUser.online ? 'bg-green-400' : 'bg-gray-400'
             }`} />
           </div>
-          <div>
-            <h2 className="font-semibold text-white">{chatUser.username}</h2>
-            <p className="text-sm text-white/70">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-white text-sm sm:text-base truncate">{chatUser.username}</h2>
+            <p className="text-xs sm:text-sm text-white/70">
               {chatUser.online ? 'Online' : 'Last seen recently'}
             </p>
           </div>
         </div>
       </motion.div>
 
-      {/* Reply Bar */}
+      {/* Reply Bar - Improved responsive design */}
       <AnimatePresence>
         {replyingTo && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="px-4 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between"
+            className="px-3 sm:px-4 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between"
           >
-            <div className="flex items-center space-x-2 text-sm text-white/70">
-              <span>Replying to:</span>
-              <span className="font-medium">{replyingTo.text.substring(0, 50)}...</span>
+            <div className="flex items-center space-x-2 text-xs sm:text-sm text-white/70 min-w-0 flex-1">
+              <span className="shrink-0">Replying to:</span>
+              <span className="font-medium truncate">{replyingTo.text.substring(0, 50)}...</span>
             </div>
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setReplyingTo(null)}
-              className="w-6 h-6 text-white/50 hover:text-white"
+              className="w-6 h-6 text-white/50 hover:text-white shrink-0"
             >
               <X size={14} />
             </Button>
@@ -442,8 +506,8 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         )}
       </AnimatePresence>
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      {/* Messages - Improved responsive padding */}
+      <div className="flex-1 overflow-y-auto p-2 sm:p-4 space-y-3 sm:space-y-4">
         <AnimatePresence>
           {messages.map((message, index) => (
             <MessageBubble
@@ -480,9 +544,9 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Message Input */}
+      {/* Message Input - Improved responsive design */}
       <motion.div 
-        className="p-4 border-t border-white/10 glass"
+        className="p-2 sm:p-4 border-t border-white/10 glass"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, delay: 0.2 }}
@@ -500,7 +564,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
               onChange={(e) => setNewMessage(e.target.value)}
               onKeyPress={handleKeyPress}
               disabled={!isValidUUID(chatId)}
-              className="glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400 pr-12"
+              className="glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400 pr-12 text-sm sm:text-base"
             />
             <div className="absolute right-1 top-1/2 transform -translate-y-1/2">
               <EmojiPicker onEmojiSelect={handleEmojiSelect} />
@@ -511,9 +575,9 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
             <Button
               onClick={handleSendMessage}
               disabled={!newMessage.trim() || !isValidUUID(chatId)}
-              className="bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 hover:from-hike-purple-600 hover:to-hike-pink-600 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 hover:from-hike-purple-600 hover:to-hike-pink-600 disabled:opacity-50 disabled:cursor-not-allowed w-10 h-10 sm:w-auto sm:h-auto sm:px-4"
             >
-              <Send size={18} />
+              <Send size={16} className="sm:w-[18px] sm:h-[18px]" />
             </Button>
           </motion.div>
         </div>
