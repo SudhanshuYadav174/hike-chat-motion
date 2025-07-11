@@ -20,9 +20,11 @@ interface FriendsListProps {
   selectedChat: string | null;
   onStartConversation: (friendUserId: string, existingConversationId?: string) => void;
   onAddFriend: () => void;
+  onFriendRemoved?: () => void;
+  currentUserId: string;
 }
 
-export const FriendsList = ({ friends, selectedChat, onStartConversation, onAddFriend }: FriendsListProps) => {
+export const FriendsList = ({ friends, selectedChat, onStartConversation, onAddFriend, onFriendRemoved, currentUserId }: FriendsListProps) => {
   if (friends.length === 0) {
     return (
       <div className="text-center py-8">
@@ -48,6 +50,8 @@ export const FriendsList = ({ friends, selectedChat, onStartConversation, onAddF
             friend={friend}
             isSelected={selectedChat === friend.conversation_id}
             onStartConversation={onStartConversation}
+            onFriendRemoved={onFriendRemoved}
+            currentUserId={currentUserId}
             delay={index * 0.1}
           />
         ))}

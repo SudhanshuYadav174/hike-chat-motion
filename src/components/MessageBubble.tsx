@@ -1,8 +1,9 @@
 
 import { motion } from 'framer-motion';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Download, FileText } from 'lucide-react';
+import { Download, FileText, Reply } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { MessageActions } from './MessageActions';
 
 interface Message {
   id: string;
@@ -13,14 +14,20 @@ interface Message {
   messageType?: string;
   fileUrl?: string;
   fileName?: string;
+  replyTo?: {
+    id: string;
+    text: string;
+  };
 }
 
 interface MessageBubbleProps {
   message: Message;
   delay?: number;
+  onReply?: (messageId: string) => void;
+  onDelete?: (messageId: string) => void;
 }
 
-export const MessageBubble = ({ message, delay = 0 }: MessageBubbleProps) => {
+export const MessageBubble = ({ message, delay = 0, onReply, onDelete }: MessageBubbleProps) => {
   const isMe = message.sender === 'me';
 
   const handleDownload = (url: string, filename: string) => {
@@ -84,7 +91,7 @@ export const MessageBubble = ({ message, delay = 0 }: MessageBubbleProps) => {
         type: "spring",
         stiffness: 100
       }}
-      className={`flex items-end space-x-2 ${isMe ? 'flex-row-reverse space-x-reverse' : ''}`}
+      className={`group flex items-end space-x-2 ${isMe ? 'flex-row-reverse space-x-reverse' : ''}`}
     >
       {!isMe && message.avatar && (
         <Avatar className="w-8 h-8 mb-1">
@@ -96,15 +103,39 @@ export const MessageBubble = ({ message, delay = 0 }: MessageBubbleProps) => {
       )}
       
       <div className={`max-w-xs lg:max-w-md ${isMe ? 'ml-auto' : 'mr-auto'}`}>
-        <motion.div
-          className={`chat-bubble ${
-            isMe ? 'chat-bubble-sent' : 'chat-bubble-received'
-          }`}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-        >
-          {renderMessageContent()}
-        </motion.div>
+        {/* Reply indicator */}
+        {message.replyTo && (
+          <div className={`mb-1 text-xs ${isMe ? 'text-right' : 'text-left'}`}>
+            <div className="inline-flex items-center space-x-1 text-white/50 bg-white/10 rounded px-2 py-1">
+              <Reply size={12} />
+              <span>Replying to: {message.replyTo.text.substring(0, 30)}...</span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-start space-x-2">
+          <motion.div
+            className={`chat-bubble ${
+              isMe ? 'chat-bubble-sent' : 'chat-bubble-received'
+            }`}
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            {renderMessageContent()}
+          </motion.div>
+
+          {/* Message Actions */}
+          {(onReply || onDelete) && (
+            <MessageActions
+              messageId={message.id}
+              isOwnMessage={isMe}
+              onReply={onReply || (() => {})}
+              onDelete={onDelete || (() => {})}
+              messageText={message.text}
+            />
+          )}
+        </div>
+
         <div className={`text-xs text-white/50 mt-1 ${isMe ? 'text-right' : 'text-left'}`}>
           {message.timestamp}
         </div>

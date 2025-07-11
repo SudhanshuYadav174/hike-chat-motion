@@ -5,20 +5,42 @@ import { UserList } from './UserList';
 import { ChatWindow } from './ChatWindow';
 import { AuthModal } from './AuthModal';
 import { ThemeToggle } from './ThemeToggle';
-import { Menu, MessageSquare, Users, LogOut } from 'lucide-react';
+import { ProfileModal } from './ProfileModal';
+import { Menu, MessageSquare, Users, LogOut, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import type { User, Session } from '@supabase/supabase-js';
+import type { User as SupabaseUser, Session } from '@supabase/supabase-js';
 
 export const ChatLayout = () => {
   const [selectedChat, setSelectedChat] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [userProfile, setUserProfile] = useState<any>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
+
+  const fetchUserProfile = async (userId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (error && error.code !== 'PGRST116') {
+        console.error('Profile fetch error:', error);
+        return;
+      }
+
+      setUserProfile(data);
+    } catch (error) {
+      console.error('Failed to fetch profile:', error);
+    }
+  };
 
   useEffect(() => {
     // Set up auth state listener
@@ -30,8 +52,10 @@ export const ChatLayout = () => {
         
         if (session?.user) {
           setShowAuthModal(false);
+          fetchUserProfile(session.user.id);
         } else {
           setShowAuthModal(true);
+          setUserProfile(null);
         }
       }
     );
@@ -42,7 +66,9 @@ export const ChatLayout = () => {
       setUser(session?.user ?? null);
       setLoading(false);
       
-      if (!session?.user) {
+      if (session?.user) {
+        fetchUserProfile(session.user.id);
+      } else {
         setShowAuthModal(true);
       }
     });
@@ -69,6 +95,12 @@ export const ChatLayout = () => {
         title: "Sign out error",
         description: error.message,
       });
+    }
+  };
+
+  const handleProfileUpdate = () => {
+    if (user) {
+      fetchUserProfile(user.id);
     }
   };
 
@@ -115,6 +147,17 @@ export const ChatLayout = () => {
         </Button>
 
         <div className="flex items-center gap-2">
+          {/* Profile Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="glass text-white hover:bg-white/20"
+            onClick={() => setShowProfileModal(true)}
+            title="Profile Settings"
+          >
+            <User size={20} />
+          </Button>
+
           {/* Sign Out Button */}
           <Button
             variant="ghost"
@@ -165,9 +208,9 @@ export const ChatLayout = () => {
               <MessageSquare className="text-hike-purple-400" size={28} />
               HikeChat
             </motion.h1>
-            {user && (
+            {userProfile && (
               <p className="text-white/70 text-sm mt-2">
-                Welcome, {user.user_metadata?.username || user.email}!
+                Welcome, {userProfile.username || user.email}!
               </p>
             )}
           </div>
@@ -222,6 +265,15 @@ export const ChatLayout = () => {
           </motion.div>
         )}
       </div>
+
+      {/* Profile Modal */}
+      <ProfileModal
+        isOpen={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        currentUserId={user.id}
+        currentUserProfile={userProfile}
+        onProfileUpdate={handleProfileUpdate}
+      />
     </div>
   );
 };

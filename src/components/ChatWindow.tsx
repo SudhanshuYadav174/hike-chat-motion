@@ -1,11 +1,13 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Paperclip, Image, Smile, User } from 'lucide-react';
+import { Send, User, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { MessageBubble } from './MessageBubble';
+import { EmojiPicker } from './EmojiPicker';
+import { FileUploadButton } from './FileUploadButton';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 
@@ -22,9 +24,15 @@ interface Message {
   file_url?: string;
   file_name?: string;
   created_at: string;
+  reply_to?: string;
+  deleted_at?: string;
   profiles: {
     username: string;
     avatar_url: string | null;
+  };
+  reply_message?: {
+    id: string;
+    content: string;
   };
 }
 
@@ -40,8 +48,8 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
   const [chatUser, setChatUser] = useState<ChatUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<{ id: string; text: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
   const scrollToBottom = () => {
@@ -68,9 +76,11 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         .from('messages')
         .select(`
           *,
-          profiles!messages_sender_id_fkey(username, avatar_url)
+          profiles!messages_sender_id_fkey(username, avatar_url),
+          reply_message:messages!messages_reply_to_fkey(id, content)
         `)
         .eq('conversation_id', chatId)
+        .is('deleted_at', null)
         .order('created_at', { ascending: true });
 
       if (error) {
@@ -158,14 +168,20 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
     try {
       console.log('Sending message:', newMessage);
       
+      const messageData: any = {
+        conversation_id: chatId,
+        sender_id: currentUserId,
+        content: newMessage,
+        message_type: 'text',
+      };
+
+      if (replyingTo) {
+        messageData.reply_to = replyingTo.id;
+      }
+
       const { error } = await supabase
         .from('messages')
-        .insert({
-          conversation_id: chatId,
-          sender_id: currentUserId,
-          content: newMessage,
-          message_type: 'text',
-        });
+        .insert(messageData);
 
       if (error) {
         console.error('Send message error:', error);
@@ -173,6 +189,7 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       }
 
       setNewMessage('');
+      setReplyingTo(null);
       console.log('Message sent successfully');
       // Message will be added via real-time subscription
     } catch (error: any) {
@@ -180,6 +197,81 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       toast({
         variant: "destructive",
         title: "Failed to send message",
+        description: error.message,
+      });
+    }
+  };
+
+  const handleFileUploaded = async (fileUrl: string, fileName: string, fileType: 'image' | 'file') => {
+    if (!isValidUUID(chatId)) {
+      toast({
+        variant: "destructive",
+        title: "Cannot send file",
+        description: "Please create a proper conversation first.",
+      });
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: chatId,
+          sender_id: currentUserId,
+          content: fileName,
+          message_type: fileType,
+          file_url: fileUrl,
+          file_name: fileName,
+        });
+
+      if (error) throw error;
+
+      console.log('File message sent successfully');
+    } catch (error: any) {
+      console.error('Failed to send file message:', error);
+      toast({
+        variant: "destructive",
+        title: "Failed to send file",
+        description: error.message,
+      });
+    }
+  };
+
+  const handleEmojiSelect = (emoji: string) => {
+    setNewMessage(prev => prev + emoji);
+  };
+
+  const handleReply = (messageId: string) => {
+    const message = messages.find(m => m.id === messageId);
+    if (message) {
+      setReplyingTo({
+        id: messageId,
+        text: message.content,
+      });
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    try {
+      const { error } = await supabase
+        .from('messages')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', messageId);
+
+      if (error) throw error;
+
+      // Remove message from local state
+      setMessages(prev => prev.filter(m => m.id !== messageId));
+      
+      toast({
+        title: "Message deleted",
+        description: "The message has been deleted successfully.",
+      });
+    } catch (error: any) {
+      console.error('Failed to delete message:', error);
+      toast({
+        variant: "destructive",
+        title: "Failed to delete message",
         description: error.message,
       });
     }
@@ -292,6 +384,31 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         </div>
       </motion.div>
 
+      {/* Reply Bar */}
+      <AnimatePresence>
+        {replyingTo && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="px-4 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between"
+          >
+            <div className="flex items-center space-x-2 text-sm text-white/70">
+              <span>Replying to:</span>
+              <span className="font-medium">{replyingTo.text.substring(0, 50)}...</span>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setReplyingTo(null)}
+              className="w-6 h-6 text-white/50 hover:text-white"
+            >
+              <X size={14} />
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         <AnimatePresence>
@@ -307,8 +424,14 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
                 messageType: message.message_type,
                 fileUrl: message.file_url,
                 fileName: message.file_name,
+                replyTo: message.reply_message ? {
+                  id: message.reply_message.id,
+                  text: message.reply_message.content,
+                } : undefined,
               }}
               delay={index * 0.1}
+              onReply={handleReply}
+              onDelete={handleDeleteMessage}
             />
           ))}
         </AnimatePresence>
@@ -332,6 +455,11 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
         transition={{ duration: 0.3, delay: 0.2 }}
       >
         <div className="flex items-center space-x-2">
+          <FileUploadButton
+            onFileUploaded={handleFileUploaded}
+            disabled={!isValidUUID(chatId)}
+          />
+
           <div className="flex-1 relative">
             <Input
               placeholder={isValidUUID(chatId) ? "Type a message..." : "Create a conversation to start chatting..."}
@@ -341,15 +469,11 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
               disabled={!isValidUUID(chatId)}
               className="glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400 pr-12"
             />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute right-1 top-1/2 transform -translate-y-1/2 text-white/70 hover:text-white"
-              disabled={!isValidUUID(chatId)}
-            >
-              <Smile size={18} />
-            </Button>
+            <div className="absolute right-1 top-1/2 transform -translate-y-1/2">
+              <EmojiPicker onEmojiSelect={handleEmojiSelect} />
+            </div>
           </div>
+
           <motion.div whileTap={{ scale: 0.95 }}>
             <Button
               onClick={handleSendMessage}

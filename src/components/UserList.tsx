@@ -22,7 +22,7 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [showFriendRequests, setShowFriendRequests] = useState(false);
 
-  const { friends, startConversation } = useFriends(currentUserId);
+  const { friends, startConversation, refetchFriends } = useFriends(currentUserId);
   const { pendingRequestsCount } = useFriendRequests(currentUserId);
 
   const filteredFriends = friends.filter(friend =>
@@ -31,6 +31,10 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
 
   const handleStartConversation = (friendUserId: string, existingConversationId?: string) => {
     startConversation(friendUserId, existingConversationId, onSelectChat);
+  };
+
+  const handleFriendRemoved = () => {
+    refetchFriends();
   };
 
   return (
@@ -52,6 +56,8 @@ export const UserList = ({ selectedChat, onSelectChat, currentUserId }: UserList
             selectedChat={selectedChat}
             onStartConversation={handleStartConversation}
             onAddFriend={() => setShowAddFriend(true)}
+            onFriendRemoved={handleFriendRemoved}
+            currentUserId={currentUserId}
           />
         ) : (
           <div className="text-center py-8">
