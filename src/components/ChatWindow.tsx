@@ -92,19 +92,21 @@ export const ChatWindow = ({ chatId, currentUserId }: ChatWindowProps) => {
       
       // Transform the data to match our Message interface
       const transformedMessages: Message[] = data?.map(msg => {
-        // Handle reply_message properly
+        // Handle reply_message properly with type assertions
         let replyMessage: { id: string; content: string; } | undefined;
         
         if (msg.reply_message) {
           if (Array.isArray(msg.reply_message) && msg.reply_message.length > 0) {
+            const replyMsg = msg.reply_message[0] as { id: string; content: string; };
             replyMessage = {
-              id: msg.reply_message[0].id,
-              content: msg.reply_message[0].content,
+              id: replyMsg.id,
+              content: replyMsg.content,
             };
           } else if (!Array.isArray(msg.reply_message)) {
+            const replyMsg = msg.reply_message as { id: string; content: string; };
             replyMessage = {
-              id: msg.reply_message.id,
-              content: msg.reply_message.content,
+              id: replyMsg.id,
+              content: replyMsg.content,
             };
           }
         }
