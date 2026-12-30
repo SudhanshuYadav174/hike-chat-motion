@@ -15,7 +15,9 @@ test(
   async (t) => {
     const db = database(url);
     await init(db);
-    const server = createApp(db).listen(0, "127.0.0.1");
+    const server = createApp(db, {
+      otp: async (_email, code) => !code || code === "123456",
+    }).listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(async () => {
       server.closeAllConnections();
@@ -56,7 +58,12 @@ test(
         email: username + "@example.com",
         password: "A long test password",
       };
-      await call("/auth/register", creds);
+      await call("/auth/register", creds, 202);
+      assert.equal((await call("/session")).user, null);
+      await call("/auth/resend", {}, 429);
+      await call("/auth/verify", { code: "000000" }, 401);
+      await call("/auth/verify", { code: "123456" });
+      await call("/auth/verify", { code: "123456" }, 401);
       people.push({ ...creds, ...(await call("/session")).user });
     }
     const [alice, bob, charlie] = people;
@@ -89,14 +96,41 @@ test(
     await a("/delete/" + msg.id, {});
     assert.equal((await b(ba))[1].quote, "");
     await b("/files/" + msg.id, null, 404);
+    await a(ab, { body: "", sticker: "bad-id" }, 400);
+    await a(ab, { body: "", sticker: "hi" }, 201);
+    const sticker = (await b(ba)).at(-1);
+    assert.equal(sticker.sticker, "hi");
+    const react = "/react/" + sticker.id;
+    await c(react, { emoji: "👍" }, 404);
+    await b(react, { emoji: "❤️" });
+    assert.deepEqual((await a(ab)).at(-1).reactions, { [bob.id]: "❤️" });
+    await b(react, { emoji: "👍" });
+    assert.deepEqual((await a(ab)).at(-1).reactions, { [bob.id]: "👍" });
+    await b(react, { emoji: "👍" });
+    assert.equal((await a(ab)).at(-1).reactions, null);
+    await a("/typing/" + bob.id, {});
+    const invite = {
+      id: randomUUID(),
+      tab: randomUUID(),
+      peer: bob.id,
+      type: "invite",
+      video: false,
+    };
+    await a("/calls", invite, 409);
+    await a("/calls", { ...invite, peer: charlie.id }, 403);
     await contact(a, bob, "block");
+    await a("/calls", invite, 403);
+    await a("/typing/" + bob.id, {}, 403);
+    await b(react, { emoji: "😂" }, 403);
     await b(ba, { body: "no" }, 403);
     assert.deepEqual(await b(ba), []);
     await contact(b, alice, "request", 403);
     await contact(a, bob, "unblock");
     await a("/logout", {});
     await a("/inbox", null, 401);
-    await a("/auth/login", alice);
+    await a("/auth/login", alice, 202);
+    assert.equal((await a("/session")).user, null);
+    await a("/auth/verify", { code: "123456" });
     assert.equal((await a("/session")).user.id, alice.id);
   },
 );

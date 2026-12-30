@@ -49,3 +49,23 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 CREATE INDEX IF NOT EXISTS chat_pair ON chat_messages(least(sender,recipient),greatest(sender,recipient),seq DESC);
 CREATE INDEX IF NOT EXISTS chat_unseen ON chat_messages(recipient,sender) WHERE NOT seen;
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+CREATE TABLE IF NOT EXISTS verification_requests (
+  email text PRIMARY KEY,
+  digest text NOT NULL UNIQUE,
+  account uuid REFERENCES accounts ON DELETE CASCADE,
+  username text, password_hash text,
+  attempts integer NOT NULL DEFAULT 0,
+  sent_at timestamptz NOT NULL DEFAULT now(),
+  expires timestamptz NOT NULL DEFAULT now()+interval '5 minutes'
+);
+CREATE INDEX IF NOT EXISTS verification_expiry ON verification_requests(expires);
+
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sticker text;
+CREATE TABLE IF NOT EXISTS reactions (
+  message uuid REFERENCES chat_messages ON DELETE CASCADE,
+  account uuid REFERENCES accounts ON DELETE CASCADE,
+  emoji text NOT NULL,
+  PRIMARY KEY (message,account)
+);

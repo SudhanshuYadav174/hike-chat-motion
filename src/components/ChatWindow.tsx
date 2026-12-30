@@ -16,10 +16,11 @@ import {
   EllipsisVertical,
   FileText,
   Paperclip,
+  Phone,
+  Video,
   Reply,
   Search,
   Send,
-  Smile,
   Trash2,
   X,
 } from "lucide-react";
@@ -35,7 +36,8 @@ import {
   type Me,
   type Message,
 } from "../lib/api";
-import { EMOJI_CATEGORIES } from "../lib/emojis";
+import { Sticker, Expressions } from "./Expressions";
+import { VoiceNote } from "./VoiceNote";
 import { Avatar, Icon, Modal, SearchBox } from "./Shared";
 
 type Props = {
@@ -44,17 +46,20 @@ type Props = {
   back: () => void;
   action: (id: string, action: string) => Promise<void>;
   offline: boolean;
+  call: (video: boolean) => void;
 };
-export function ChatWindow({ me, friend, back, action, offline }: Props) {
+export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
   const [info, details] = useState(false);
   const [searching, search] = useState(false);
   const [q, query] = useState("");
   const [term, setTerm] = useState("");
+  const [typing, setTyping] = useState(false);
+  const lastTyped = useRef(0);
   const [draft, write] = useState("");
   const [reply, quote] = useState<Message>();
   const [file, attach] = useState<File>();
   const [busy, sending] = useState(false);
-  const [emoji, picker] = useState(false);
+
   const text = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -136,6 +141,28 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
       requestAnimationFrame(() => text.current?.focus());
     }
   }
+  async function sendSticker(sticker: string) {
+    if (busy) return;
+    sending(true);
+    try {
+      await api(path, { body: "", sticker, reply: reply?.id });
+      quote(undefined);
+      endSearch();
+      await refresh();
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      sending(false);
+    }
+  }
+  async function react(id: string, emoji: string) {
+    try {
+      await api("/react/" + id, { emoji });
+      await refresh();
+    } catch {
+      toast.error("Unable to react to this message.");
+    }
+  }
   async function remove(id: string) {
     if (!confirm("Delete this message for both of you?")) return;
     try {
@@ -157,11 +184,28 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
       action(friend.id, actionName);
     }
   }
+  useEffect(() => {
+    let timeout: number;
+    const listener = (event: MessageEvent) => {
+      if (event.data !== friend.id) return;
+      clearTimeout(timeout);
+      setTyping(true);
+      timeout = window.setTimeout(() => setTyping(false), 3200);
+    };
+    setTyping(false);
+    window.addEventListener("hike-typing", listener);
+    return () => {
+      clearTimeout(timeout);
+      window.removeEventListener("hike-typing", listener);
+    };
+  }, [friend.id, last?.seq]);
   const status = offline
     ? "Reconnecting…"
-    : friend.online
-      ? "Online"
-      : friend.status || "Offline";
+    : typing
+      ? "Typing…"
+      : friend.online
+        ? "Online"
+        : friend.status || "Offline";
   return (
     <section className="conversation">
       <header>
@@ -179,6 +223,12 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
             </small>
           </div>
         </button>
+        <Icon label="Voice call" onClick={() => call(false)}>
+          <Phone />
+        </Icon>
+        <Icon label="Video call" onClick={() => call(true)}>
+          <Video />
+        </Icon>
         <Icon
           label="Search messages"
           active={searching}
@@ -239,7 +289,13 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
             <Fragment key={message.id}>
               {newDay && <div className="date">{day(message.sent)}</div>}
               <div className={"message " + (mine ? "mine" : "")}>
-                <article>
+                <article
+                  className={
+                    message.sticker && !message.quote_sender
+                      ? "sticker-bubble"
+                      : ""
+                  }
+                >
                   {message.removed ? (
                     <em>Message deleted</em>
                   ) : (
@@ -256,31 +312,41 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
                             : message.quote}
                         </blockquote>
                       )}
-                      {message.filename && (
-                        <a
-                          className="attachment"
-                          href={src}
-                          download={message.filename}
-                        >
-                          {message.mime ? (
-                            <img
-                              onLoad={() => {
-                                if (bottom.current && scroll.current)
-                                  scroll.current.scrollTop =
-                                    scroll.current.scrollHeight;
-                              }}
-                              src={src}
-                              alt={message.filename}
-                            />
-                          ) : (
-                            <>
-                              <FileText />
-                              {message.filename}
-                            </>
-                          )}
-                        </a>
+                      {message.sticker && <Sticker id={message.sticker} />}
+                      {message.mime?.startsWith("audio/") ? (
+                        <audio
+                          controls
+                          preload="none"
+                          src={src}
+                          aria-label="Voice note"
+                        />
+                      ) : (
+                        message.filename && (
+                          <a
+                            className="attachment"
+                            href={src}
+                            download={message.filename}
+                          >
+                            {message.mime ? (
+                              <img
+                                onLoad={() => {
+                                  if (bottom.current && scroll.current)
+                                    scroll.current.scrollTop =
+                                      scroll.current.scrollHeight;
+                                }}
+                                src={src}
+                                alt={message.filename}
+                              />
+                            ) : (
+                              <>
+                                <FileText />
+                                {message.filename}
+                              </>
+                            )}
+                          </a>
+                        )
                       )}
-                      {message.body}
+                      {!message.sticker && message.body}
                     </>
                   )}
                   <time>
@@ -292,6 +358,26 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
                         <Check aria-label="Sent" />
                       ))}
                   </time>
+                  {!message.removed && message.reactions && (
+                    <button
+                      className="reactions"
+                      aria-label="Message reactions"
+                      title={Object.entries(message.reactions)
+                        .map(
+                          ([id, value]) =>
+                            (id === me.id ? "You" : friend.username) +
+                            " " +
+                            value,
+                        )
+                        .join(", ")}
+                      onClick={() => {
+                        const value = message.reactions[me.id];
+                        if (value) react(message.id, value);
+                      }}
+                    >
+                      {Object.values(message.reactions).join(" ")}
+                    </button>
+                  )}
                 </article>
                 {!message.removed && (
                   <Popover.Root>
@@ -307,6 +393,18 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
                         sideOffset={4}
                         collisionPadding={10}
                       >
+                        <div className="react-bar">
+                          {["👍", "❤️", "😂", "😮", "😢", "🙏"].map((e) => (
+                            <Popover.Close
+                              key={e}
+                              aria-label={"React " + e}
+                              aria-pressed={message.reactions?.[me.id] === e}
+                              onClick={() => react(message.id, e)}
+                            >
+                              {e}
+                            </Popover.Close>
+                          ))}
+                        </div>
                         <Popover.Close
                           onClick={() => {
                             quote(message);
@@ -367,35 +465,26 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
           </div>
         )}
         <div className="tools">
-          <Popover.Root open={emoji} onOpenChange={picker}>
-            <Popover.Trigger type="button" aria-label="Emojis" className="icon">
-              <Smile />
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
-                side="top"
-                align="start"
-                collisionPadding={8}
-                sideOffset={15}
-                className="popup emoji"
-              >
-                {Object.values(EMOJI_CATEGORIES)
-                  .flat()
-                  .map((e) => (
-                    <button
-                      key={e}
-                      onClick={() => {
-                        write((s) => s + e);
-                        picker(false);
-                        requestAnimationFrame(() => text.current?.focus());
-                      }}
-                    >
-                      {e}
-                    </button>
-                  ))}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+          <Expressions
+            insert={(emoji) => {
+              const el = text.current;
+              const start = el?.selectionStart ?? draft.length;
+              const value =
+                draft.slice(0, start) +
+                emoji +
+                draft.slice(el?.selectionEnd ?? start);
+              if (value.length > 4000) return;
+              write(value);
+              requestAnimationFrame(() => {
+                el?.focus();
+                el?.setSelectionRange(
+                  start + emoji.length,
+                  start + emoji.length,
+                );
+              });
+            }}
+            send={sendSticker}
+          />
           <input
             hidden
             type="file"
@@ -419,7 +508,17 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
             aria-label="Type a message"
             value={draft}
             disabled={busy}
-            onChange={(e) => write(e.target.value)}
+            onChange={(e) => {
+              write(e.target.value);
+              if (
+                friend.online &&
+                e.target.value &&
+                Date.now() - lastTyped.current > 2000
+              ) {
+                lastTyped.current = Date.now();
+                api("/typing/" + friend.id, {}).catch(() => {});
+              }
+            }}
             onKeyDown={(e) => {
               if (
                 e.key === "Enter" &&
@@ -431,13 +530,17 @@ export function ChatWindow({ me, friend, back, action, offline }: Props) {
               }
             }}
           />
-          <button
-            className="send"
-            aria-label="Send message"
-            disabled={busy || (!draft.trim() && !file)}
-          >
-            <Send size={19} />
-          </button>
+          {!file && !draft.trim() && !busy ? (
+            <VoiceNote attach={attach} />
+          ) : (
+            <button
+              className="send"
+              aria-label="Send message"
+              disabled={busy || (!draft.trim() && !file)}
+            >
+              <Send size={19} />
+            </button>
+          )}
         </div>
       </form>
       {info && (

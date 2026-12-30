@@ -4,7 +4,7 @@ React, Vite, Express and standard PostgreSQL. One Node process serves the compil
 
 ## Run
 
-Use Node 24, npm and an empty PostgreSQL 17+ database. Copy `.env.example` to `.env`, set `DATABASE_URL` to your private database URL, then run
+Use Node 24, npm and an empty PostgreSQL 17+ database. Copy `.env.example` to `.env`, set `DATABASE_URL` to your private database URL, configure email verification below, then run
 
 ```sh
 npm ci
@@ -16,13 +16,26 @@ Open http://localhost:3000. For hot reload, keep the API on port 3000 and run `n
 
 Create accounts in two browser profiles, choose **New chat**, search by username and send a request. Accept under **Friend requests** in the second profile. Enter sends a message and Shift+Enter adds a line break.
 
+## Email verification
+
+Set `NEON_AUTH_URL` to the Managed Better Auth base URL ending in `/auth`. Set `APP_ORIGIN` to the app origin without a trailing slash and allow it under trusted domains. Enable email signup and sign-in with OTP verification. See the [Neon email OTP guide](https://neon.com/docs/auth/guides/plugins/email-otp). Shared email delivery has limits. Configure your own SMTP provider with Neon for larger deployments.
+
+Hike checks the password first on sign-in. A pending request binds the account or pending signup to a temporary HttpOnly cookie. The server asks Neon to email a six-digit code. Verification requires a matching verified email from the provider. Hike never returns provider tokens to the client. Pending requests expire in five minutes, allow five attempts and have a one-minute resend cooldown. No account is created in Hike until verification succeeds. Existing sessions remain valid. Google OAuth uses Google's verified email separately.
+
+## Chat and calls
+
+- Select the smile icon for searchable native emoji or the **Stickers** tab for 12 original stickers. Select the arrow beside a message to react. Repeat the same reaction to clear it.
+- Use the microphone next to an empty composer to record up to one minute. Stop, then send or discard. Audio formats depend on browser support. Voice notes share the attachment size limit.
+- Both friends need Hike open. Select the phone or camera in the conversation header. Only the first tab to answer receives the offer. Ringing expires after 35 seconds. Browser permissions and autoplay policies apply. Blocking or removing a friend ends the call. No background push notifications are configured.
+- WebRTC uses Google STUN for direct connections. Participants may learn each other's network addresses. Signaling uses authenticated, tab-specific events in one server process. Media is not recorded by Hike. For restrictive networks, configure a TURN relay supporting shared-secret credentials. Set `TURN_URLS` to comma-separated TURN URLs and `TURN_SECRET` to the server-only shared secret. Clients receive temporary credentials. Test on separate Wi-Fi and mobile networks.
+
 ## Hosting
 
 Use a Node web service, with the repository branch containing this server. A static hosting service cannot run the API. Keep the old static site on its original commit until you have planned a cutover. Merging to an auto-deployed static site without changing its hosting will break login.
 
 - Build with `npm ci --include=dev && npm run build`. Start with `npm start`. Set `NODE_VERSION=24`, `NODE_ENV=production` and the secret `DATABASE_URL` on the server. Use HTTPS, a TLS-verified PostgreSQL URL and health check `/healthz`. This liveness endpoint does not query the database on idle health checks.
 - On Render and Neon free plans the web service and database may sleep. Visitors trigger startup automatically within plan limits. Watch shared monthly usage, network and storage quotas.
-- The app stores sessions in PostgreSQL. Live presence and SSE notifications use a single process. For multiple instances, add shared pub/sub, presence and rate limiting. Session cookies are HttpOnly and expire in 30 days. Signups currently allow immediate access without email verification. No password recovery or outbound email service is configured.
+- The app stores sessions in PostgreSQL. Live presence and SSE notifications use a single process. For multiple instances, add shared pub/sub, presence and rate limiting. Session cookies are HttpOnly and expire in 30 days. Email signup and password login require verification before a new session is issued. Password recovery is not configured.
 - Attachments (5 MiB each) and avatars (2 MiB) live in PostgreSQL, never on ephemeral disk. New uploads stop at an approximate database size of 350 MiB by default. Adjust `MAX_DATABASE_MB` to your plan. Add object storage and per-account quotas before large-scale use.
 - Optional Google sign-in requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `APP_ORIGIN` with no trailing slash. Register `APP_ORIGIN/api/auth/google/callback` as a redirect URI in the Google console, replacing APP_ORIGIN with the public origin. Existing Google identities are matched by provider subject. Accounts are never silently linked by email.
 - Do not put server credentials in Vite variables, the repository or chat.

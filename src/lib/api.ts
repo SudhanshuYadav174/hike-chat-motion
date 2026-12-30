@@ -19,6 +19,8 @@ export type Message = Preview & {
   id: string;
   seq: string;
   mime?: string;
+  sticker?: string;
+  reactions?: Record<string, string>;
   seen: boolean;
   quote?: string;
   quote_sender?: string;

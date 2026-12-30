@@ -27,6 +27,7 @@ import {
 } from "../lib/api";
 import { Avatar, Icon, Modal, SearchBox } from "./Shared";
 import { AuthModal } from "./AuthModal";
+import { useCalls } from "../hooks/useCalls";
 import { ChatWindow } from "./ChatWindow";
 
 export function ChatLayout() {
@@ -68,6 +69,7 @@ type Panel = "New chat" | "Friend requests" | "My profile" | "Blocked people";
 const empty: Inbox = { chats: [], requests: [], blocked: [] };
 function Messenger({ me }: { me: Me }) {
   const cache = useQueryClient();
+  const calls = useCalls();
   const [dark, theme] = useState(
     () => localStorage.getItem("hike-theme") === "dark",
   );
@@ -89,7 +91,15 @@ function Messenger({ me }: { me: Me }) {
       (filter === "All" || (filter === "Unread" ? p.unread : p.online)),
   );
   useEffect(() => {
-    const events = new EventSource("/api/events");
+    const events = new EventSource("/api/events?tab=" + calls.tab);
+    events.addEventListener("call", (event) =>
+      window.dispatchEvent(new MessageEvent("hike-call", { data: event.data })),
+    );
+    events.addEventListener("typing", (event) =>
+      window.dispatchEvent(
+        new MessageEvent("hike-typing", { data: event.data }),
+      ),
+    );
     events.onmessage = () => {
       setOffline(false);
       cache.invalidateQueries({ queryKey: ["inbox"] });
@@ -97,10 +107,11 @@ function Messenger({ me }: { me: Me }) {
     };
     events.onerror = () => {
       setOffline(true);
+      window.dispatchEvent(new Event("hike-disconnected"));
       cache.invalidateQueries({ queryKey: ["session"] });
     };
     return () => events.close();
-  }, [cache]);
+  }, [cache, calls.tab]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("hike-theme", dark ? "dark" : "light");
@@ -296,6 +307,7 @@ function Messenger({ me }: { me: Me }) {
           back={() => select("")}
           action={action}
           offline={offline}
+          call={(video) => calls.start(active, video)}
         />
       ) : (
         <section className="welcome wallpaper">
@@ -312,6 +324,7 @@ function Messenger({ me }: { me: Me }) {
           </button>
         </section>
       )}
+      {calls.sheet}
       {panel && (
         <Modal key={panel} title={panel} close={close}>
           {panel === "New chat" && <Find people={chats} render={contact} />}

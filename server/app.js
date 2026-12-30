@@ -1,3 +1,5 @@
+import { calls } from "./calls.js";
+import stickers from "../src/lib/stickers.json" with { type: "json" };
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -17,6 +19,13 @@ function decode(encoded, limit) {
     "Choose a file up to " + limit + " MB.",
   );
   return data;
+}
+function voiceType(bytes, name) {
+  if (!bytes || !name.startsWith("Voice note.")) return null;
+  if (bytes.subarray(0, 4).toString("hex") === "1a45dfa3") return "audio/webm";
+  if (bytes.toString("ascii", 0, 4) === "OggS") return "audio/ogg";
+  if (bytes.toString("ascii", 4, 8) === "ftyp") return "audio/mp4";
+  return null;
 }
 async function requireFriend(db, ids) {
   check(
@@ -46,7 +55,7 @@ async function checkStorage(db) {
   }
 }
 
-export function createApp(pool) {
+export function createApp(pool, { otp } = {}) {
   const app = express();
   if (process.env.RENDER) app.set("trust proxy", 1);
   app.use(
@@ -80,10 +89,11 @@ export function createApp(pool) {
     }),
     express.json({ limit: "7mb" }),
   );
-  auth(app, pool);
+  auth(app, pool, otp);
 
-  // One web process. Only invalidations travel over SSE. API reads always check membership.
+  // One web process. SSE carries invalidations and live call signaling.
   const streams = new Map();
+  const callHub = calls(app, pool, streams, requireFriend);
   function notify(...ids) {
     for (const id of ids)
       for (const res of streams.get(id) || []) res.write("data: refresh\n\n");
@@ -97,6 +107,7 @@ export function createApp(pool) {
   }
   app.get("/api/events", (req, res) => {
     const { id, expires } = req.user;
+    res.tab = uuid.optional().parse(req.query.tab);
     res.set({
       "Content-Type": "text/event-stream",
       "X-Accel-Buffering": "no",
@@ -118,11 +129,19 @@ export function createApp(pool) {
     res.on("close", () => {
       clearInterval(timer);
       group.delete(res);
+      callHub.disconnect(id, res);
       if (!group.size) {
         streams.delete(id);
         update();
       }
     });
+  });
+  app.post("/api/typing/:id", async (req, res) => {
+    const peer = uuid.parse(req.params.id);
+    await requireFriend(pool, [req.user.id, peer]);
+    for (const stream of streams.get(peer) || [])
+      stream.write("event: typing\ndata: " + req.user.id + "\n\n");
+    res.json(ok);
   });
   app.post("/api/logout", async (req, res) => {
     await pool.query("DELETE FROM sessions WHERE digest=$1", [req.digest]);
@@ -262,6 +281,7 @@ export function createApp(pool) {
           "INSERT INTO friends(a,b) VALUES(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid))",
         );
     });
+    if (action === "block" || action === "remove") callHub.revoke(...ids);
     notify(...ids);
     res.json(ok);
   });
@@ -274,7 +294,8 @@ export function createApp(pool) {
       .parse(req.query.before);
     const q = z.string().max(160).optional().parse(req.query.q) || "";
     const { rows } = await pool.query(
-      `SELECT m.id,m.seq,m.body,m.sent,m.sender,m.removed,m.filename,m.mime,m.seen,
+      `SELECT m.id,m.seq,m.body,m.sent,m.sender,m.removed,m.filename,m.mime,m.seen,m.sticker,
+      (SELECT json_object_agg(account::text,emoji) FROM reactions WHERE message=m.id) AS reactions,
       r.sender AS quote_sender,coalesce(r.filename,r.body) AS quote,r.removed AS quote_removed
       FROM chat_messages m LEFT JOIN chat_messages r ON r.id=m.reply AND
       ((r.sender=m.sender AND r.recipient=m.recipient) OR (r.sender=m.recipient AND r.recipient=m.sender))
@@ -301,17 +322,26 @@ export function createApp(pool) {
   });
   app.post("/api/chats/:id", async (req, res) => {
     const ids = [req.user.id, uuid.parse(req.params.id)];
-    const { body, reply, file } = z
+    const {
+      body: text,
+      reply,
+      file,
+      sticker,
+    } = z
       .object({
         body: z.string().trim().max(4000),
+        sticker: z.enum(Object.keys(stickers)).optional(),
         reply: uuid.optional(),
         file: z
           .object({ name: z.string().min(1).max(255), data: z.string() })
           .optional(),
       })
       .parse(req.body);
+    check(!sticker || (!text && !file));
+    const body = sticker ? "Sticker · " + stickers[sticker] : text;
     check(body || file, "Enter a message or select a file.");
     const data = file ? decode(file.data, 5) : null;
+    const mime = imageType(data) || voiceType(data, file?.name);
     await transaction(pool, async (db) => {
       await requireFriend(db, ids);
       if (data) await checkStorage(db);
@@ -328,8 +358,8 @@ export function createApp(pool) {
           "Original message unavailable.",
         );
       await db.query(
-        "INSERT INTO chat_messages(sender,recipient,body,reply,data,filename,mime) VALUES($1,$2,$3,$4,$5,$6,$7)",
-        [...ids, body, reply, data, file?.name, imageType(data)],
+        "INSERT INTO chat_messages(sender,recipient,body,reply,data,filename,mime,sticker) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+        [...ids, body, reply, data, file?.name, mime, sticker],
       );
     });
     notify(...ids);
@@ -347,12 +377,43 @@ export function createApp(pool) {
     if (!file.mime) res.set("Content-Disposition", "attachment");
     res.type(file.mime || "application/octet-stream").send(file.data);
   });
+  app.post("/api/react/:id", async (req, res) => {
+    const user = req.user.id,
+      id = uuid.parse(req.params.id);
+    const emoji = z
+      .enum(["👍", "❤️", "😂", "😮", "😢", "🙏"])
+      .parse(req.body.emoji);
+    const peer = await transaction(pool, async (db) => {
+      const {
+        rows: [message],
+      } = await db.query(
+        "SELECT sender,recipient FROM chat_messages WHERE id=$1 AND $2 IN (sender,recipient) AND removed IS NULL FOR UPDATE",
+        [id, user],
+      );
+      check(message, "Message unavailable.", 404);
+      const other =
+        message.sender === user ? message.recipient : message.sender;
+      await requireFriend(db, [user, other]);
+      const result = await db.query(
+        "DELETE FROM reactions WHERE message=$1 AND account=$2 AND emoji=$3",
+        [id, user, emoji],
+      );
+      if (!result.rowCount)
+        await db.query(
+          "INSERT INTO reactions VALUES($1,$2,$3) ON CONFLICT(message,account) DO UPDATE SET emoji=$3",
+          [id, user, emoji],
+        );
+      return other;
+    });
+    notify(user, peer);
+    res.json(ok);
+  });
   app.post("/api/delete/:id", async (req, res) => {
     const {
       rows: [message],
     } = await pool.query(
-      `UPDATE chat_messages SET removed=now(),body='',data=NULL,filename=NULL,mime=NULL,reply=NULL
-      WHERE sender=$1 AND id=$2 AND removed IS NULL RETURNING recipient`,
+      `WITH deleted AS (UPDATE chat_messages SET removed=now(),body='',data=NULL,filename=NULL,mime=NULL,reply=NULL,sticker=NULL
+      WHERE sender=$1 AND id=$2 AND removed IS NULL RETURNING recipient,id), cleanup AS (DELETE FROM reactions WHERE message IN (SELECT id FROM deleted)) SELECT recipient FROM deleted`,
       [req.user.id, uuid.parse(req.params.id)],
     );
     check(message, "Message unavailable.", 404);
