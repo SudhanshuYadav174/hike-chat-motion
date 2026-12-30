@@ -1,251 +1,148 @@
+import { useState, type FormEvent } from "react";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  Mail,
+  UserRound,
+} from "lucide-react";
+import { api } from "../lib/api";
+import { Icon } from "./Shared";
 
-import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { MessageSquare, Mail, Lock, User, Eye, EyeOff } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { supabase } from '@/integrations/supabase/client';
-import { useToast } from '@/hooks/use-toast';
-
-interface AuthModalProps {
-  isOpen: boolean;
-  onAuth: () => void;
-}
-
-export const AuthModal = ({ isOpen, onAuth }: AuthModalProps) => {
-  const [isLogin, setIsLogin] = useState(true);
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    email: '',
-    password: '',
-    username: ''
-  });
-  const { toast } = useToast();
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-
-    try {
-      if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: formData.email,
-          password: formData.password,
-        });
-
-        if (error) throw error;
-        
-        toast({
-          title: "Welcome back!",
-          description: "You have successfully signed in.",
-        });
-        onAuth();
-      } else {
-        const { error } = await supabase.auth.signUp({
-          email: formData.email,
-          password: formData.password,
-          options: {
-            emailRedirectTo: `${window.location.origin}/`,
-            data: {
-              username: formData.username,
-            }
-          }
-        });
-
-        if (error) throw error;
-
-        toast({
-          title: "Account created!",
-          description: "Please check your email to verify your account.",
-        });
-      }
-    } catch (error: any) {
-      toast({
-        variant: "destructive",
-        title: "Authentication Error",
-        description: error.message,
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleAuth = async () => {
-    setLoading(true);
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/`
-        }
-      });
-
-      if (error) throw error;
-    } catch (error: any) {
-      toast({
-        variant: "destructive",
-        title: "Google Sign-in Error",
-        description: error.message,
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-gradient-hike flex items-center justify-center p-4 z-50"
-      >
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0, y: 20 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.9, opacity: 0, y: 20 }}
-          transition={{ type: "spring", stiffness: 100 }}
-        >
-          <Card className="w-full max-w-md glass border-white/20">
-            <CardHeader className="text-center">
-              <motion.div
-                className="w-16 h-16 mx-auto mb-4 rounded-full bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 flex items-center justify-center"
-                animate={{ rotate: 360 }}
-                transition={{ duration: 2, repeat: Infinity, ease: "linear" }}
-              >
-                <MessageSquare size={28} className="text-white" />
-              </motion.div>
-              <CardTitle className="text-2xl font-bold gradient-text">
-                Welcome to HikeChat
-              </CardTitle>
-              <CardDescription className="text-white/70">
-                {isLogin ? 'Sign in to continue chatting' : 'Create your account to start'}
-              </CardDescription>
-            </CardHeader>
-            
-            <CardContent className="space-y-6">
-              <form onSubmit={handleSubmit} className="space-y-4">
-                {!isLogin && (
-                  <div className="space-y-2">
-                    <Label htmlFor="username" className="text-white/90">Username</Label>
-                    <div className="relative">
-                      <User className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" size={16} />
-                      <Input
-                        id="username"
-                        type="text"
-                        placeholder="Enter your username"
-                        value={formData.username}
-                        onChange={(e) => setFormData(prev => ({ ...prev, username: e.target.value }))}
-                        className="pl-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
-                        required={!isLogin}
-                        disabled={loading}
-                      />
-                    </div>
-                  </div>
-                )}
-                
-                <div className="space-y-2">
-                  <Label htmlFor="email" className="text-white/90">Email</Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" size={16} />
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="Enter your email"
-                      value={formData.email}
-                      onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
-                      className="pl-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
-                      required
-                      disabled={loading}
-                    />
-                  </div>
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="password" className="text-white/90">Password</Label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-white/50" size={16} />
-                    <Input
-                      id="password"
-                      type={showPassword ? "text" : "password"}
-                      placeholder="Enter your password"
-                      value={formData.password}
-                      onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
-                      className="pl-10 pr-10 glass border-white/20 text-white placeholder:text-white/50 focus:border-hike-purple-400"
-                      required
-                      disabled={loading}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-1 top-1/2 transform -translate-y-1/2 text-white/50 hover:text-white"
-                      onClick={() => setShowPassword(!showPassword)}
-                      disabled={loading}
-                    >
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </Button>
-                  </div>
-                </div>
-                
-                <motion.div whileTap={{ scale: 0.98 }}>
-                  <Button
-                    type="submit"
-                    className="w-full bg-gradient-to-r from-hike-purple-500 to-hike-pink-500 hover:from-hike-purple-600 hover:to-hike-pink-600 text-white font-semibold py-2"
-                    disabled={loading}
-                  >
-                    {loading ? 'Loading...' : (isLogin ? 'Sign In' : 'Create Account')}
-                  </Button>
-                </motion.div>
-              </form>
-              
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/20" />
-                </div>
-                <div className="relative flex justify-center text-sm">
-                  <span className="bg-transparent px-2 text-white/70">or continue with</span>
-                </div>
-              </div>
-              
-              <motion.div whileTap={{ scale: 0.98 }}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full glass border-white/20 text-white hover:bg-white/10"
-                  onClick={handleGoogleAuth}
-                  disabled={loading}
-                >
-                  <svg className="w-5 h-5 mr-2" viewBox="0 0 24 24">
-                    <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                    <path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                    <path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                    <path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                  </svg>
-                  Continue with Google
-                </Button>
-              </motion.div>
-              
-              <div className="text-center">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-white/70 hover:text-white"
-                  onClick={() => setIsLogin(!isLogin)}
-                  disabled={loading}
-                >
-                  {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
+export function AuthModal({
+  google,
+  ready,
+}: {
+  google: boolean;
+  ready: () => void;
+}) {
+  const [signup, setSignup] = useState(false);
+  const [visible, show] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(
+    location.search.includes("auth=failed")
+      ? "Google sign-in failed. Try your original sign-in method."
+      : "",
   );
-};
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      await api(
+        signup ? "/auth/register" : "/auth/login",
+        Object.fromEntries(new FormData(e.currentTarget)),
+      );
+      history.replaceState(null, "", "/");
+      ready();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <main className="signin">
+      <aside className="scenery">
+        <div className="brand">
+          <img src="/hike.svg" alt="" />
+          hike
+        </div>
+        <div className="slogan">
+          Stay close,
+          <br />
+          wherever you go<span>.</span>
+        </div>
+      </aside>
+      <section className="entry">
+        <form onSubmit={submit}>
+          <h1>{signup ? "Create your account" : "Welcome back"}</h1>
+          <p>
+            {signup
+              ? "Choose a name your friends will recognise."
+              : "Sign in to Hike to continue chatting."}
+          </p>
+          {signup && (
+            <label>
+              Username
+              <div className="field">
+                <UserRound />
+                <input
+                  name="username"
+                  placeholder="Your name"
+                  autoComplete="username"
+                  required
+                  minLength={2}
+                  maxLength={40}
+                />
+              </div>
+            </label>
+          )}
+          <label>
+            Email address
+            <div className="field">
+              <Mail />
+              <input
+                type="email"
+                name="email"
+                placeholder="you@example.com"
+                autoComplete="email"
+                required
+              />
+            </div>
+          </label>
+          <label>
+            Password
+            <div className="field">
+              <LockKeyhole />
+              <input
+                name="password"
+                type={visible ? "text" : "password"}
+                placeholder={
+                  signup ? "At least 8 characters" : "Enter your password"
+                }
+                autoComplete={signup ? "new-password" : "current-password"}
+                required
+                minLength={signup ? 8 : 1}
+              />
+              <Icon
+                label={visible ? "Hide password" : "Show password"}
+                onClick={() => show(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </Icon>
+            </div>
+          </label>
+          {error && (
+            <div className="error" role="alert">
+              {error}
+            </div>
+          )}
+          <button disabled={pending} className="primary">
+            {pending ? "Please wait…" : signup ? "Create account" : "Sign in"}
+            <ArrowRight size={19} />
+          </button>
+          {google && (
+            <a className="secondary" href="/api/auth/google">
+              Continue with Google
+            </a>
+          )}
+          <div className="switch">
+            {signup ? "Already on Hike?" : "New to Hike?"}{" "}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setSignup(!signup);
+                setError("");
+              }}
+            >
+              {signup ? "Sign in" : "Create an account"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </main>
+  );
+}
