@@ -5,16 +5,31 @@ export type Person = {
   bio?: string;
   status?: string;
 };
-export type Me = Person & { email: string; phone?: string };
+export type Me = Person & {
+  email: string;
+  phone?: string;
+  share_activity: boolean;
+  share_reads: boolean;
+};
 export type Session = { user: Me | null; google: boolean };
 export type Preview = {
   body: string;
   sent: string;
+  sealed?: string;
+  reply?: string;
   removed?: string;
   sender: string;
   filename?: string;
 };
-export type Chat = Person & Preview & { unread: number; online: boolean };
+export type Chat = Person &
+  Preview & {
+    public_key?: string;
+    last_seen?: string;
+    message_id?: string;
+    share_activity: boolean;
+    unread: number;
+    online: boolean;
+  };
 export type Message = Preview & {
   id: string;
   seq: string;
@@ -22,6 +37,10 @@ export type Message = Preview & {
   sticker?: string;
   reactions?: Record<string, string>;
   seen: boolean;
+  locked?: boolean;
+  custom?: boolean;
+  quote_sealed?: string;
+  quote_reply?: string;
   quote?: string;
   quote_sender?: string;
   quote_removed?: string;

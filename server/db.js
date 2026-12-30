@@ -57,4 +57,5 @@ export function imageType(bytes) {
 }
 
 export const publicFields = "p.id,p.username,p.avatar_version,p.status,p.bio";
-export const privateFields = publicFields + ",p.email,p.phone";
+export const privateFields =
+  publicFields + ",p.email,p.phone,p.share_activity,p.share_reads";

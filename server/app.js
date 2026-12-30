@@ -1,5 +1,5 @@
 import { calls } from "./calls.js";
-import stickers from "../src/lib/stickers.json" with { type: "json" };
+import { publicKey, envelope, registerKeys, checkKeys } from "./keys.js";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -12,20 +12,13 @@ const pair =
   "least(sender,recipient)=least($1::uuid,$2::uuid) AND greatest(sender,recipient)=greatest($1::uuid,$2::uuid)";
 const friends = "a=least($1::uuid,$2::uuid) AND b=greatest($1::uuid,$2::uuid)";
 const ok = { ok: true };
-function decode(encoded, limit) {
+function decode(encoded, limit, overhead = 0) {
   const data = Buffer.from(encoded, "base64");
   check(
-    data.length && data.length <= limit * 1024 * 1024,
+    data.length && data.length <= limit * 1024 * 1024 + overhead,
     "Choose a file up to " + limit + " MB.",
   );
   return data;
-}
-function voiceType(bytes, name) {
-  if (!bytes || !name.startsWith("Voice note.")) return null;
-  if (bytes.subarray(0, 4).toString("hex") === "1a45dfa3") return "audio/webm";
-  if (bytes.toString("ascii", 0, 4) === "OggS") return "audio/ogg";
-  if (bytes.toString("ascii", 4, 8) === "ftyp") return "audio/mp4";
-  return null;
 }
 async function requireFriend(db, ids) {
   check(
@@ -63,6 +56,8 @@ export function createApp(pool, { otp } = {}) {
       strictTransportSecurity: process.env.NODE_ENV === "production",
       contentSecurityPolicy: {
         directives: {
+          "img-src": ["'self'", "data:", "blob:"],
+          "media-src": ["'self'", "blob:"],
           "upgrade-insecure-requests":
             process.env.NODE_ENV === "production" ? [] : null,
         },
@@ -105,6 +100,7 @@ export function createApp(pool, { otp } = {}) {
     );
     notify(...rows.map((p) => p.id));
   }
+  registerKeys(app, pool, presence);
   app.get("/api/events", (req, res) => {
     const { id, expires } = req.user;
     res.tab = uuid.optional().parse(req.query.tab);
@@ -118,9 +114,18 @@ export function createApp(pool, { otp } = {}) {
     streams.set(id, group);
     group.add(res);
     res.sessionKey = req.digest;
-    const update = () =>
-      presence(id).catch(() => console.error("Could not update presence"));
-    if (group.size === 1) update();
+    async function update() {
+      try {
+        const result = await pool.query(
+          "UPDATE accounts SET last_seen=now() WHERE id=$1 AND share_activity",
+          [id],
+        );
+        if (result.rowCount) await presence(id);
+      } catch {
+        console.error("Could not update presence");
+      }
+    }
+    if (group.size === 1) void update();
     const timer = setInterval(
       () =>
         Date.now() >= expires.getTime() ? res.end() : res.write(": ping\n\n"),
@@ -139,6 +144,7 @@ export function createApp(pool, { otp } = {}) {
   app.post("/api/typing/:id", async (req, res) => {
     const peer = uuid.parse(req.params.id);
     await requireFriend(pool, [req.user.id, peer]);
+    if (!req.user.share_activity) return res.json(ok);
     for (const stream of streams.get(peer) || [])
       stream.write("event: typing\ndata: " + req.user.id + "\n\n");
     res.json(ok);
@@ -150,13 +156,15 @@ export function createApp(pool, { otp } = {}) {
     res.clearCookie("hike").json(ok);
   });
   app.post("/api/profile", async (req, res) => {
-    const { name, bio, status, phone, avatar } = z
+    const { name, bio, status, phone, avatar, share_activity, share_reads } = z
       .object({
         name: username,
         bio: z.string().max(300),
         status: z.string().max(80),
         phone: z.string().max(40),
         avatar: z.string().optional(),
+        share_activity: z.boolean().optional(),
+        share_reads: z.boolean().optional(),
       })
       .parse(req.body);
     const data = avatar ? decode(avatar, 2) : null;
@@ -165,9 +173,21 @@ export function createApp(pool, { otp } = {}) {
     check(!data || mime, "Choose a JPG, PNG, GIF or WebP image.");
     await pool.query(
       `UPDATE accounts SET username=$2,bio=$3,status=$4,phone=$5,
+      share_activity=coalesce($8,share_activity),share_reads=coalesce($9,share_reads),
+      last_seen=CASE WHEN $8::boolean IS FALSE THEN NULL ELSE last_seen END,
       avatar=coalesce($6,avatar),avatar_type=coalesce($7,avatar_type),
       avatar_version=CASE WHEN $6::bytea IS NULL THEN avatar_version ELSE gen_random_uuid() END WHERE id=$1`,
-      [req.user.id, name, bio, status, phone, data, mime],
+      [
+        req.user.id,
+        name,
+        bio,
+        status,
+        phone,
+        data,
+        mime,
+        share_activity,
+        share_reads,
+      ],
     );
     await presence(req.user.id);
     res.json(ok);
@@ -196,9 +216,11 @@ export function createApp(pool, { otp } = {}) {
   app.get("/api/inbox", async (req, res) => {
     const id = req.user.id;
     const { rows: chats } = await pool.query(
-      `SELECT ${publicFields},m.body,m.filename,m.sent,m.sender,m.removed,
+      `SELECT ${publicFields},m.id AS message_id,m.reply,m.sealed,m.body,m.filename,m.sent,m.sender,m.removed,
+      k.public_key,p.share_activity,CASE WHEN p.share_activity THEN p.last_seen END AS last_seen,
       (SELECT count(*)::int FROM chat_messages WHERE sender=p.id AND recipient=$1 AND NOT seen) unread
       FROM friends f JOIN accounts p ON p.id=CASE WHEN f.a=$1 THEN f.b ELSE f.a END
+      LEFT JOIN chat_keys k ON k.account=p.id
       LEFT JOIN LATERAL (SELECT * FROM chat_messages WHERE least(sender,recipient)=f.a AND greatest(sender,recipient)=f.b ORDER BY seq DESC LIMIT 1)m ON true
       WHERE f.a=$1 OR f.b=$1 ORDER BY m.sent DESC NULLS LAST,f.created_at DESC`,
       [id],
@@ -212,7 +234,10 @@ export function createApp(pool, { otp } = {}) {
       [id],
     );
     res.json({
-      chats: chats.map((c) => ({ ...c, online: streams.has(c.id) })),
+      chats: chats.map((c) => ({
+        ...c,
+        online: c.share_activity && streams.has(c.id),
+      })),
       requests,
       blocked,
     });
@@ -292,18 +317,18 @@ export function createApp(pool, { otp } = {}) {
       .regex(/^\d{1,18}$/)
       .optional()
       .parse(req.query.before);
-    const q = z.string().max(160).optional().parse(req.query.q) || "";
+
     const { rows } = await pool.query(
-      `SELECT m.id,m.seq,m.body,m.sent,m.sender,m.removed,m.filename,m.mime,m.seen,m.sticker,
+      `SELECT m.id,m.seq,m.body,m.sent,m.sender,m.removed,m.filename,m.mime,m.receipt AS seen,m.sticker,m.sealed,m.reply,
       (SELECT json_object_agg(account::text,emoji) FROM reactions WHERE message=m.id) AS reactions,
-      r.sender AS quote_sender,coalesce(r.filename,r.body) AS quote,r.removed AS quote_removed
+      r.sealed AS quote_sealed,r.reply AS quote_reply,r.sender AS quote_sender,coalesce(r.filename,r.body) AS quote,r.removed AS quote_removed
       FROM chat_messages m LEFT JOIN chat_messages r ON r.id=m.reply AND
       ((r.sender=m.sender AND r.recipient=m.recipient) OR (r.sender=m.recipient AND r.recipient=m.sender))
       WHERE EXISTS(SELECT FROM friends WHERE ${friends})
       AND least(m.sender,m.recipient)=least($1::uuid,$2::uuid) AND greatest(m.sender,m.recipient)=greatest($1::uuid,$2::uuid)
-      AND ($3::bigint IS NULL OR m.seq<$3) AND ($4='' OR strpos(lower(m.body||coalesce(m.filename,'')),lower($4))>0)
+      AND ($3::bigint IS NULL OR m.seq<$3)
       ORDER BY m.seq DESC LIMIT 50`,
-      [...ids, before || null, q],
+      [...ids, before || null],
     );
     res.json(rows.reverse());
   });
@@ -314,36 +339,31 @@ export function createApp(pool, { otp } = {}) {
       .regex(/^\d{1,18}$/)
       .parse(req.body.seq);
     const result = await pool.query(
-      `UPDATE chat_messages SET seen=true WHERE recipient=$1 AND sender=$2 AND NOT seen AND seq<=$3 AND EXISTS(SELECT FROM friends WHERE ${friends})`,
-      [...ids, seq],
+      `UPDATE chat_messages SET seen=true,receipt=$4 WHERE recipient=$1 AND sender=$2 AND NOT seen AND seq<=$3 AND EXISTS(SELECT FROM friends WHERE ${friends})`,
+      [...ids, seq, req.user.share_reads],
     );
-    if (result.rowCount) notify(...ids);
+    if (result.rowCount)
+      notify(...(req.user.share_reads ? ids : [req.user.id]));
     res.json(ok);
   });
   app.post("/api/chats/:id", async (req, res) => {
     const ids = [req.user.id, uuid.parse(req.params.id)];
-    const {
-      body: text,
-      reply,
-      file,
-      sticker,
-    } = z
+    const { id, sealed, reply, file, own, other } = z
       .object({
-        body: z.string().trim().max(4000),
-        sticker: z.enum(Object.keys(stickers)).optional(),
+        id: uuid,
+        sealed: envelope,
         reply: uuid.optional(),
-        file: z
-          .object({ name: z.string().min(1).max(255), data: z.string() })
-          .optional(),
+        file: z.string().max(6990600).base64().optional(),
+        own: publicKey,
+        other: publicKey,
       })
+      .strict()
       .parse(req.body);
-    check(!sticker || (!text && !file));
-    const body = sticker ? "Sticker · " + stickers[sticker] : text;
-    check(body || file, "Enter a message or select a file.");
-    const data = file ? decode(file.data, 5) : null;
-    const mime = imageType(data) || voiceType(data, file?.name);
+    const data = file ? decode(file, 5, 28) : null;
+    if (data) check(data.length > 28);
     await transaction(pool, async (db) => {
       await requireFriend(db, ids);
+      await checkKeys(db, ids, own, other);
       if (data) await checkStorage(db);
       if (reply)
         check(
@@ -358,8 +378,8 @@ export function createApp(pool, { otp } = {}) {
           "Original message unavailable.",
         );
       await db.query(
-        "INSERT INTO chat_messages(sender,recipient,body,reply,data,filename,mime,sticker) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-        [...ids, body, reply, data, file?.name, mime, sticker],
+        "INSERT INTO chat_messages(sender,recipient,id,sealed,reply,data) VALUES($1,$2,$3,$4,$5,$6)",
+        [...ids, id, sealed, reply, data],
       );
     });
     notify(...ids);
@@ -380,9 +400,18 @@ export function createApp(pool, { otp } = {}) {
   app.post("/api/react/:id", async (req, res) => {
     const user = req.user.id,
       id = uuid.parse(req.params.id);
-    const emoji = z
-      .enum(["👍", "❤️", "😂", "😮", "😢", "🙏"])
-      .parse(req.body.emoji);
+    const {
+      sealed,
+      own,
+      other: peerKey,
+    } = z
+      .object({
+        sealed: envelope.max(256).nullable(),
+        own: publicKey,
+        other: publicKey,
+      })
+      .strict()
+      .parse(req.body);
     const peer = await transaction(pool, async (db) => {
       const {
         rows: [message],
@@ -394,14 +423,16 @@ export function createApp(pool, { otp } = {}) {
       const other =
         message.sender === user ? message.recipient : message.sender;
       await requireFriend(db, [user, other]);
-      const result = await db.query(
-        "DELETE FROM reactions WHERE message=$1 AND account=$2 AND emoji=$3",
-        [id, user, emoji],
-      );
-      if (!result.rowCount)
+      await checkKeys(db, [user, other], own, peerKey);
+      if (!sealed)
+        await db.query(
+          "DELETE FROM reactions WHERE message=$1 AND account=$2",
+          [id, user],
+        );
+      else
         await db.query(
           "INSERT INTO reactions VALUES($1,$2,$3) ON CONFLICT(message,account) DO UPDATE SET emoji=$3",
-          [id, user, emoji],
+          [id, user, "v1." + sealed],
         );
       return other;
     });
@@ -412,7 +443,7 @@ export function createApp(pool, { otp } = {}) {
     const {
       rows: [message],
     } = await pool.query(
-      `WITH deleted AS (UPDATE chat_messages SET removed=now(),body='',data=NULL,filename=NULL,mime=NULL,reply=NULL,sticker=NULL
+      `WITH deleted AS (UPDATE chat_messages SET removed=now(),body='',sealed=NULL,data=NULL,filename=NULL,mime=NULL,reply=NULL,sticker=NULL
       WHERE sender=$1 AND id=$2 AND removed IS NULL RETURNING recipient,id), cleanup AS (DELETE FROM reactions WHERE message IN (SELECT id FROM deleted)) SELECT recipient FROM deleted`,
       [req.user.id, uuid.parse(req.params.id)],
     );

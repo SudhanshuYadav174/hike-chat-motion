@@ -6,7 +6,11 @@ import {
   Fragment,
   type FormEvent,
 } from "react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQueryClient,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   ArrowLeft,
   Check,
@@ -15,6 +19,7 @@ import {
   Copy,
   EllipsisVertical,
   FileText,
+  LockKeyhole,
   Paperclip,
   Phone,
   Video,
@@ -29,7 +34,6 @@ import { toast } from "sonner";
 import {
   api,
   day,
-  encodeFile,
   preview,
   time,
   type Chat,
@@ -40,7 +44,13 @@ import { Sticker, Expressions } from "./Expressions";
 import { VoiceNote } from "./VoiceNote";
 import { Avatar, Icon, Modal, SearchBox } from "./Shared";
 
+import { conversation, historyPage } from "../lib/keyring";
+import type { Identity } from "../lib/secure";
+import labels from "../lib/stickers.json";
+import { Attachment } from "./Attachment";
+
 type Props = {
+  identity: Identity;
   me: Me;
   friend: Chat;
   back: () => void;
@@ -48,7 +58,15 @@ type Props = {
   offline: boolean;
   call: (video: boolean) => void;
 };
-export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
+export function ChatWindow({
+  identity,
+  me,
+  friend,
+  back,
+  action,
+  offline,
+  call,
+}: Props) {
   const [info, details] = useState(false);
   const [searching, search] = useState(false);
   const [q, query] = useState("");
@@ -70,19 +88,30 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
     const timer = setTimeout(() => setTerm(q.trim()), 250);
     return () => clearTimeout(timer);
   }, [q]);
+  const keys = useQuery({
+    queryKey: ["channel", me.id, friend.id, friend.public_key],
+    queryFn: () => conversation(identity, friend),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const secure = keys.data;
   const history = useInfiniteQuery({
-    queryKey: ["history", friend.id, me.id, term],
+    queryKey: ["history", friend.id, me.id, friend.public_key],
+    enabled: keys.isSuccess,
     initialPageParam: "",
-    queryFn: ({ pageParam }) =>
-      api<Message[]>(
-        path +
-          "?q=" +
-          encodeURIComponent(term) +
-          (pageParam ? "&before=" + pageParam : ""),
-      ),
+    queryFn: ({ pageParam }) => historyPage(path, pageParam, secure),
     getNextPageParam: (page) => (page.length === 50 ? page[0].seq : undefined),
   });
-  const messages = history.data?.pages.slice().reverse().flat() || [];
+  const loaded = history.data?.pages.slice().reverse().flat() || [];
+  const messages = term
+    ? loaded.filter(
+        (m) =>
+          !m.removed &&
+          (m.body + " " + (m.filename || ""))
+            .toLowerCase()
+            .includes(term.toLowerCase()),
+      )
+    : loaded;
   const last = messages[messages.length - 1];
   const refresh = () =>
     Promise.all([
@@ -95,7 +124,7 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
       el.scrollTop = el.scrollHeight;
   }, [last?.seq, last?.sender, me.id, term]);
   useEffect(() => {
-    if (term || !last || !friend.unread) return;
+    if (term || !last || last.locked || !friend.unread) return;
     const mark = () => {
       if (!document.hidden && bottom.current)
         api(path + "/read", { seq: last.seq }).catch(() =>
@@ -122,13 +151,17 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
     if (busy || (!draft.trim() && !file)) return;
     sending(true);
     try {
-      await api(path, {
-        body: draft,
-        reply: reply?.id,
-        file: file
-          ? { name: file.name, data: await encodeFile(file, 5) }
-          : undefined,
-      });
+      if (!secure) throw Error("Waiting for chat keys.");
+      if (file && (!file.size || file.size > 5242880))
+        throw Error("Choose a non-empty file up to 5 MB.");
+      await api(
+        path,
+        await secure.send(
+          { body: draft.trim(), filename: file?.name, mime: file?.type },
+          reply?.id,
+          file ? await file.arrayBuffer() : undefined,
+        ),
+      );
       write("");
       attach(undefined);
       quote(undefined);
@@ -141,11 +174,27 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
       requestAnimationFrame(() => text.current?.focus());
     }
   }
-  async function sendSticker(sticker: string) {
+  async function sendSticker(sticker: string, custom?: File) {
     if (busy) return;
     sending(true);
     try {
-      await api(path, { body: "", sticker, reply: reply?.id });
+      if (!secure) throw Error("Waiting for chat keys.");
+      const payload = custom
+        ? {
+            body: "",
+            custom: true,
+            filename: "Sticker." + custom.type.split("/")[1],
+            mime: custom.type,
+          }
+        : { body: "Sticker · " + labels[sticker], sticker };
+      await api(
+        path,
+        await secure.send(
+          payload,
+          reply?.id,
+          custom ? await custom.arrayBuffer() : undefined,
+        ),
+      );
       quote(undefined);
       endSearch();
       await refresh();
@@ -157,7 +206,12 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
   }
   async function react(id: string, emoji: string) {
     try {
-      await api("/react/" + id, { emoji });
+      if (!secure) throw Error();
+      const current = messages.find((m) => m.id === id)?.reactions?.[me.id];
+      await api(
+        "/react/" + id,
+        await secure.react(id, current === emoji ? null : emoji),
+      );
       await refresh();
     } catch {
       toast.error("Unable to react to this message.");
@@ -201,11 +255,16 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
   }, [friend.id, last?.seq]);
   const status = offline
     ? "Reconnecting…"
-    : typing
+    : typing && friend.share_activity
       ? "Typing…"
       : friend.online
         ? "Online"
-        : friend.status || "Offline";
+        : friend.last_seen
+          ? "Last seen " +
+            day(friend.last_seen).toLowerCase() +
+            " at " +
+            time(friend.last_seen)
+          : friend.status || (friend.share_activity ? "Offline" : "");
   return (
     <section className="conversation">
       <header>
@@ -218,7 +277,10 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
           <Avatar person={friend} online={friend.online} />
           <div>
             <b>{friend.username}</b>
-            <small className={friend.online && !offline ? "online" : ""}>
+            <small
+              title={status}
+              className={friend.online && !offline ? "online" : ""}
+            >
               {status}
             </small>
           </div>
@@ -240,6 +302,16 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
           <EllipsisVertical />
         </Icon>
       </header>
+      <button className="security-line" onClick={() => details(true)}>
+        <LockKeyhole size={13} />
+        {secure
+          ? "New messages are end-to-end encrypted"
+          : keys.isError
+            ? "Key verification failed. Sending paused."
+            : keys.isLoading
+              ? "Checking chat keys…"
+              : "Waiting for " + friend.username + " to open the updated app"}
+      </button>
       {searching && (
         <div className="find">
           <SearchBox label="Search this chat" value={q} change={query} focus />
@@ -263,7 +335,7 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
             disabled={history.isFetching}
             onClick={() => history.fetchNextPage()}
           >
-            Load earlier messages
+            {term ? "Search earlier messages" : "Load earlier messages"}
           </button>
         )}
         {history.isError ? (
@@ -276,7 +348,7 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
               {history.isLoading
                 ? "Loading…"
                 : term
-                  ? "No matching messages"
+                  ? "No matches in loaded messages"
                   : "Start your conversation with " + friend.username}
             </div>
           )
@@ -284,14 +356,14 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
         {messages.map((message, i) => {
           const mine = me.id === message.sender;
           const newDay = !i || day(messages[i - 1].sent) !== day(message.sent);
-          const src = "/api/files/" + message.id;
+
           return (
             <Fragment key={message.id}>
               {newDay && <div className="date">{day(message.sent)}</div>}
               <div className={"message " + (mine ? "mine" : "")}>
                 <article
                   className={
-                    message.sticker && !message.quote_sender
+                    (message.sticker || message.custom) && !message.quote_sender
                       ? "sticker-bubble"
                       : ""
                   }
@@ -313,43 +385,28 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
                         </blockquote>
                       )}
                       {message.sticker && <Sticker id={message.sticker} />}
-                      {message.mime?.startsWith("audio/") ? (
-                        <audio
-                          controls
-                          preload="none"
-                          src={src}
-                          aria-label="Voice note"
+                      {message.filename && (
+                        <Attachment
+                          user={me.id}
+                          received={!mine}
+                          message={message}
+                          secure={secure}
+                          onLoad={() => {
+                            if (bottom.current && scroll.current)
+                              scroll.current.scrollTop =
+                                scroll.current.scrollHeight;
+                          }}
                         />
-                      ) : (
-                        message.filename && (
-                          <a
-                            className="attachment"
-                            href={src}
-                            download={message.filename}
-                          >
-                            {message.mime ? (
-                              <img
-                                onLoad={() => {
-                                  if (bottom.current && scroll.current)
-                                    scroll.current.scrollTop =
-                                      scroll.current.scrollHeight;
-                                }}
-                                src={src}
-                                alt={message.filename}
-                              />
-                            ) : (
-                              <>
-                                <FileText />
-                                {message.filename}
-                              </>
-                            )}
-                          </a>
-                        )
                       )}
                       {!message.sticker && message.body}
                     </>
                   )}
                   <time>
+                    {!message.sealed && !message.removed && (
+                      <span title="Sent before encryption was enabled">
+                        Unencrypted
+                      </span>
+                    )}
                     {time(message.sent)}
                     {mine &&
                       (message.seen ? (
@@ -379,7 +436,7 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
                     </button>
                   )}
                 </article>
-                {!message.removed && (
+                {!message.removed && !message.locked && secure && (
                   <Popover.Root>
                     <Popover.Trigger
                       aria-label="Message options"
@@ -445,111 +502,130 @@ export function ChatWindow({ me, friend, back, action, offline, call }: Props) {
           );
         })}
       </div>
-      <form className="composer" onSubmit={send}>
-        {reply && (
-          <div className="pending">
-            <Reply size={18} />
-            <span>{preview(reply)}</span>
-            <Icon label="Cancel reply" onClick={() => quote(undefined)}>
-              <X />
-            </Icon>
-          </div>
-        )}
-        {file && (
-          <div className="pending">
-            <FileText size={18} />
-            <span>{file.name}</span>
-            <Icon label="Remove file" onClick={() => attach(undefined)}>
-              <X />
-            </Icon>
-          </div>
-        )}
-        <div className="tools">
-          <Expressions
-            insert={(emoji) => {
-              const el = text.current;
-              const start = el?.selectionStart ?? draft.length;
-              const value =
-                draft.slice(0, start) +
-                emoji +
-                draft.slice(el?.selectionEnd ?? start);
-              if (value.length > 4000) return;
-              write(value);
-              requestAnimationFrame(() => {
-                el?.focus();
-                el?.setSelectionRange(
-                  start + emoji.length,
-                  start + emoji.length,
-                );
-              });
-            }}
-            send={sendSticker}
-          />
-          <input
-            hidden
-            type="file"
-            ref={upload}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f?.size > 5 * 1024 * 1024)
-                toast.error("Choose a file up to 5 MB");
-              else attach(f);
-              e.target.value = "";
-            }}
-          />
-          <Icon label="Attach file" onClick={() => upload.current?.click()}>
-            <Paperclip />
-          </Icon>
-          <textarea
-            ref={text}
-            rows={1}
-            maxLength={4000}
-            placeholder="Type a message"
-            aria-label="Type a message"
-            value={draft}
-            disabled={busy}
-            onChange={(e) => {
-              write(e.target.value);
-              if (
-                friend.online &&
-                e.target.value &&
-                Date.now() - lastTyped.current > 2000
-              ) {
-                lastTyped.current = Date.now();
-                api("/typing/" + friend.id, {}).catch(() => {});
-              }
-            }}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          {!file && !draft.trim() && !busy ? (
-            <VoiceNote attach={attach} />
-          ) : (
-            <button
-              className="send"
-              aria-label="Send message"
-              disabled={busy || (!draft.trim() && !file)}
-            >
-              <Send size={19} />
-            </button>
+      {secure && (
+        <form className="composer" onSubmit={send}>
+          {reply && (
+            <div className="pending">
+              <Reply size={18} />
+              <span>{preview(reply)}</span>
+              <Icon label="Cancel reply" onClick={() => quote(undefined)}>
+                <X />
+              </Icon>
+            </div>
           )}
-        </div>
-      </form>
+          {file && (
+            <div className="pending">
+              <FileText size={18} />
+              <span>{file.name}</span>
+              <Icon label="Remove file" onClick={() => attach(undefined)}>
+                <X />
+              </Icon>
+            </div>
+          )}
+          <div className="tools">
+            <Expressions
+              user={me.id}
+              insert={(emoji) => {
+                const el = text.current;
+                const start = el?.selectionStart ?? draft.length;
+                const value =
+                  draft.slice(0, start) +
+                  emoji +
+                  draft.slice(el?.selectionEnd ?? start);
+                if (value.length > 4000) return;
+                write(value);
+                requestAnimationFrame(() => {
+                  el?.focus();
+                  el?.setSelectionRange(
+                    start + emoji.length,
+                    start + emoji.length,
+                  );
+                });
+              }}
+              send={sendSticker}
+            />
+            <input
+              hidden
+              type="file"
+              ref={upload}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f?.size > 5 * 1024 * 1024)
+                  toast.error("Choose a file up to 5 MB");
+                else attach(f);
+                e.target.value = "";
+              }}
+            />
+            <Icon label="Attach file" onClick={() => upload.current?.click()}>
+              <Paperclip />
+            </Icon>
+            <textarea
+              ref={text}
+              rows={1}
+              maxLength={4000}
+              placeholder="Type a message"
+              aria-label="Type a message"
+              value={draft}
+              disabled={busy}
+              onChange={(e) => {
+                write(e.target.value);
+                if (
+                  me.share_activity &&
+                  friend.online &&
+                  e.target.value &&
+                  Date.now() - lastTyped.current > 2000
+                ) {
+                  lastTyped.current = Date.now();
+                  api("/typing/" + friend.id, {}).catch(() => {});
+                }
+              }}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            {!file && !draft.trim() && !busy ? (
+              <VoiceNote attach={attach} />
+            ) : (
+              <button
+                className="send"
+                aria-label="Send message"
+                disabled={busy || (!draft.trim() && !file)}
+              >
+                <Send size={19} />
+              </button>
+            )}
+          </div>
+        </form>
+      )}
       {info && (
         <Modal title="Contact details" close={() => details(false)}>
           <div className="person">
             <Avatar person={friend} />
             <b>{friend.username}</b>
           </div>
-          <p>{friend.status}</p>
+          <p>{status}</p>
+          {status !== friend.status && <p>{friend.status}</p>}
+          {secure && (
+            <section className="verification">
+              <b>Chat safety code</b>
+              <p>
+                Compare this with {friend.username} in person or over another
+                trusted channel. Both screens should match.
+              </p>
+              <code>{secure.safety.match(/.{4}/g).join(" ")}</code>
+              <p>
+                New messages and files are encrypted. Older unencrypted messages
+                are labelled. Calls use WebRTC separately.
+              </p>
+            </section>
+          )}
           <p>{friend.bio}</p>
           <button className="secondary" onClick={() => change("remove")}>
             Remove friend

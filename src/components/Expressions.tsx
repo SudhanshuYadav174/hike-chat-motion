@@ -1,3 +1,4 @@
+import { FunSticker, StickerPacks } from "./StickerPacks";
 import { lazy, Suspense, useState } from "react";
 import { Smile, Sticker as StickerIcon } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
@@ -45,6 +46,7 @@ const colors = [
 export function Sticker({ id }: { id: string }) {
   const n = Object.keys(labels).indexOf(id);
   if (n < 0) return null;
+  if (n >= 12) return <FunSticker id={id} />;
   const ink = "#24233c",
     color = colors[n];
   const heart = (
@@ -161,8 +163,12 @@ export function Sticker({ id }: { id: string }) {
   );
 }
 
-type Props = { insert: (s: string) => void; send: (id: string) => void };
-export function Expressions({ insert, send }: Props) {
+type Props = {
+  insert: (s: string) => void;
+  user: string;
+  send: (id: string, file?: File) => void;
+};
+export function Expressions({ insert, send, user }: Props) {
   const [mode, show] = useState<"Emojis" | "Stickers" | null>(null);
   const [page, select] = useState<"Emojis" | "Stickers">("Emojis");
   return (
@@ -214,8 +220,13 @@ export function Expressions({ insert, send }: Props) {
               />
             </Suspense>
           ) : (
-            <div className="pack">
-              {Object.keys(labels).map((id) => (
+            <StickerPacks
+              user={user}
+              send={(file) => {
+                show(null);
+                send("", file);
+              }}
+              render={(id) => (
                 <button
                   key={id}
                   aria-label={"Send " + labels[id]}
@@ -226,8 +237,8 @@ export function Expressions({ insert, send }: Props) {
                 >
                   <Sticker id={id} />
                 </button>
-              ))}
-            </div>
+              )}
+            />
           )}
         </Popover.Content>
       </Popover.Portal>

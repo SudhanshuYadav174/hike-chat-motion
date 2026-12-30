@@ -69,3 +69,14 @@ CREATE TABLE IF NOT EXISTS reactions (
   emoji text NOT NULL,
   PRIMARY KEY (message,account)
 );
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_seen timestamptz;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS share_activity boolean NOT NULL DEFAULT true;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS share_reads boolean NOT NULL DEFAULT true;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS receipt boolean NOT NULL DEFAULT false;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sealed text;
+CREATE TABLE IF NOT EXISTS chat_keys (
+  account uuid PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+  public_key text NOT NULL,
+  wrapped text NOT NULL
+);

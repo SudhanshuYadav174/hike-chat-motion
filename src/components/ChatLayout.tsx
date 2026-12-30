@@ -1,3 +1,6 @@
+import { Privacy, Unlock } from "./Privacy";
+import { inboxFor } from "../lib/keyring";
+import type { Identity } from "../lib/secure";
 import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -62,16 +65,24 @@ export function ChatLayout() {
     return (
       <AuthModal google={session.data.google} ready={() => session.refetch()} />
     );
-  return <Messenger key={session.data.user.id} me={session.data.user} />;
+  const me = session.data.user;
+  return (
+    <Unlock key={me.id} me={me}>
+      {(identity) => <Messenger me={me} identity={identity} />}
+    </Unlock>
+  );
 }
 
 type Panel = "New chat" | "Friend requests" | "My profile" | "Blocked people";
 const empty: Inbox = { chats: [], requests: [], blocked: [] };
-function Messenger({ me }: { me: Me }) {
+function Messenger({ me, identity }: { me: Me; identity: Identity }) {
   const cache = useQueryClient();
   const calls = useCalls();
   const [dark, theme] = useState(
     () => localStorage.getItem("hike-theme") === "dark",
+  );
+  const [remind, reminder] = useState(
+    () => !localStorage.getItem("backup-notice:" + me.id),
   );
   const [panel, open] = useState<Panel | null>(null);
   const [selected, select] = useState("");
@@ -80,7 +91,7 @@ function Messenger({ me }: { me: Me }) {
   const [offline, setOffline] = useState(false);
   const inbox = useQuery({
     queryKey: ["inbox", me.id],
-    queryFn: () => api<Inbox>("/inbox"),
+    queryFn: () => inboxFor(identity),
   });
   const { chats, requests, blocked } = inbox.data || empty;
   const incoming = requests.filter((r) => !r.outgoing);
@@ -246,6 +257,22 @@ function Messenger({ me }: { me: Me }) {
             </button>
           ))}
         </div>
+        {remind && (
+          <div className="backup-tip">
+            <button onClick={() => open("My profile")}>
+              Save your recovery code
+            </button>
+            <button
+              aria-label="Dismiss reminder"
+              onClick={() => {
+                localStorage.setItem("backup-notice:" + me.id, "done");
+                reminder(false);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {offline && <small role="status">Reconnecting…</small>}
         {inbox.isError && (
           <button className="link" onClick={() => inbox.refetch()}>
@@ -303,6 +330,7 @@ function Messenger({ me }: { me: Me }) {
         <ChatWindow
           key={active.id}
           friend={active}
+          identity={identity}
           me={me}
           back={() => select("")}
           action={action}
@@ -346,6 +374,7 @@ function Messenger({ me }: { me: Me }) {
           )}
           {panel === "My profile" && (
             <Profile
+              identity={identity}
               me={me}
               close={close}
               blocked={() => open("Blocked people")}
@@ -416,10 +445,12 @@ function Find({
 
 function Profile({
   me,
+  identity,
   close,
   blocked,
 }: {
   me: Me;
+  identity: Identity;
   close: () => void;
   blocked: () => void;
 }) {
@@ -434,6 +465,8 @@ function Profile({
       const data = Object.fromEntries(new FormData(event.currentTarget));
       await api("/profile", {
         ...data,
+        share_activity: data.activity === "on",
+        share_reads: data.reads === "on",
         avatar: photo ? await encodeFile(photo, 2) : undefined,
       });
       await cache.invalidateQueries({ queryKey: ["session"] });
@@ -460,6 +493,7 @@ function Profile({
         </label>
       </div>
       <p>{me.email}</p>
+      <Privacy me={me} identity={identity} />
       <label>
         Username
         <input

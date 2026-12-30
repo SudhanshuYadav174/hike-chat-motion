@@ -1,3 +1,4 @@
+import { createIdentity, restoreIdentity, channel } from "../src/lib/secure.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -46,7 +47,7 @@ test(
         );
         return response.headers.get("content-type").includes("json")
           ? response.json()
-          : response.text();
+          : response.arrayBuffer();
       };
     }
     const [a, b, c] = [client(), client(), client()];
@@ -72,42 +73,104 @@ test(
     const contact = (from, to, action, status) =>
       from("/contacts/" + to.id, { action }, status);
     assert.equal((await a("/people?q=" + bob.username))[0].email, undefined);
-    await a(ab, { body: "no" }, 403);
+    const peers = await Promise.all(
+      people.map(async (user, i) => {
+        const { bundle, code } = await createIdentity(user.id);
+        const request = [a, b, c][i];
+        await request("/keys", bundle);
+        const after = await request(
+          "/keys",
+          (await createIdentity(user.id)).bundle,
+        );
+        assert.deepEqual(after, bundle);
+        return restoreIdentity(user.id, bundle, code);
+      }),
+    );
+    const [aliceKey, bobKey, charlieKey] = peers;
+    const abKey = await channel(aliceKey, bob.id, bobKey.point);
+    const baKey = await channel(bobKey, alice.id, aliceKey.point);
+    const cbKey = await channel(charlieKey, bob.id, bobKey.point);
+    await a(ab, await abKey.send({ body: "no" }), 403);
     await contact(a, bob, "request");
     await contact(a, bob, "accept", 404);
     await contact(b, alice, "accept");
-    await a(
-      ab,
-      { body: "hello", file: { data: "SGk=", name: "note.txt" } },
-      201,
+    await a(ab, { body: "plaintext" }, 400);
+    const encrypted = await abKey.send(
+      { body: "very private hello", filename: "secret-note.txt" },
+      undefined,
+      new TextEncoder().encode("Private note"),
     );
+    await a(ab, { ...encrypted, other: charlieKey.point }, 409);
+    await a(ab, encrypted, 201);
     const [msg] = await b(ba);
-    assert.equal(await b("/files/" + msg.id), "Hi");
+    const stored = (
+      await db.query("SELECT * FROM chat_messages WHERE id=$1", [msg.id])
+    ).rows[0];
+    assert.equal(stored.body, "");
+    assert.equal(stored.filename, null);
+    assert.equal(stored.data.includes(Buffer.from("Private note")), false);
+    assert.equal(
+      JSON.stringify(await b("/inbox")).includes("very private hello"),
+      false,
+    );
+    assert.equal(
+      (await baKey.read(msg.id, msg.sender, msg.sealed)).body,
+      "very private hello",
+    );
+    assert.equal(
+      new TextDecoder().decode(
+        await baKey.file(msg, await b("/files/" + msg.id)),
+      ),
+      "Private note",
+    );
     await c("/files/" + msg.id, null, 404);
     assert.equal((await b("/inbox")).chats[0].unread, 1);
     await b(ba + "/read", { seq: msg.seq });
     assert.equal((await a(ab))[0].seen, true);
     await contact(c, bob, "request");
     await contact(b, charlie, "accept");
-    await c(ab, { body: "wrong pair", reply: msg.id }, 400);
-    await b(ba, { body: "reply", reply: msg.id }, 201);
-    assert.equal((await a(ab))[1].quote, "note.txt");
+    await c(ab, await cbKey.send({ body: "wrong pair" }, msg.id), 400);
+    await b(ba, await baKey.send({ body: "reply" }, msg.id), 201);
+    assert.equal((await a(ab))[1].quote_sealed, msg.sealed);
     await b("/delete/" + msg.id, {}, 404);
     await a("/delete/" + msg.id, {});
     assert.equal((await b(ba))[1].quote, "");
     await b("/files/" + msg.id, null, 404);
     await a(ab, { body: "", sticker: "bad-id" }, 400);
-    await a(ab, { body: "", sticker: "hi" }, 201);
+    await a(
+      ab,
+      await abKey.send({ body: "Sticker · Chai?", sticker: "chai" }),
+      201,
+    );
     const sticker = (await b(ba)).at(-1);
-    assert.equal(sticker.sticker, "hi");
+    assert.equal(sticker.sticker, null);
+    assert.equal(
+      (await baKey.read(sticker.id, alice.id, sticker.sealed)).sticker,
+      "chai",
+    );
     const react = "/react/" + sticker.id;
-    await c(react, { emoji: "👍" }, 404);
-    await b(react, { emoji: "❤️" });
-    assert.deepEqual((await a(ab)).at(-1).reactions, { [bob.id]: "❤️" });
-    await b(react, { emoji: "👍" });
-    assert.deepEqual((await a(ab)).at(-1).reactions, { [bob.id]: "👍" });
-    await b(react, { emoji: "👍" });
+    await c(react, await cbKey.react(sticker.id, "👍"), 404);
+    for (const emoji of ["❤️", "👍"]) {
+      await b(react, await baKey.react(sticker.id, emoji));
+      const stored = (await a(ab)).at(-1).reactions[bob.id];
+      assert.equal(stored.includes(emoji), false);
+      assert.equal(await abKey.reaction(sticker.id, bob.id, stored), emoji);
+    }
+    await b(react, await baKey.react(sticker.id, null));
     assert.equal((await a(ab)).at(-1).reactions, null);
+    await b("/profile", {
+      name: bob.username,
+      bio: "",
+      phone: "",
+      status: "",
+      share_activity: false,
+      share_reads: false,
+    });
+    await b(ba + "/read", { seq: sticker.seq });
+    assert.equal((await a(ab)).at(-1).seen, false);
+    const hidden = (await a("/inbox")).chats[0];
+    assert.equal(hidden.last_seen, null);
+    assert.equal(hidden.online, false);
     await a("/typing/" + bob.id, {});
     const invite = {
       id: randomUUID(),
@@ -121,8 +184,8 @@ test(
     await contact(a, bob, "block");
     await a("/calls", invite, 403);
     await a("/typing/" + bob.id, {}, 403);
-    await b(react, { emoji: "😂" }, 403);
-    await b(ba, { body: "no" }, 403);
+    await b(react, await baKey.react(sticker.id, "😂"), 403);
+    await b(ba, await baKey.send({ body: "no" }), 403);
     assert.deepEqual(await b(ba), []);
     await contact(b, alice, "request", 403);
     await contact(a, bob, "unblock");
@@ -186,3 +249,50 @@ test(
     );
   },
 );
+
+test("new device recovery, authenticated payloads and attachment binding", async () => {
+  const a = randomUUID(),
+    b = randomUUID(),
+    c = randomUUID();
+  const alice = await createIdentity(a),
+    bob = await createIdentity(b),
+    third = await createIdentity(c);
+  const A = await restoreIdentity(a, alice.bundle, alice.code);
+  const B = await restoreIdentity(b, bob.bundle, bob.code);
+  await assert.rejects(restoreIdentity(a, alice.bundle, bob.code));
+  await assert.rejects(restoreIdentity(c, alice.bundle, alice.code));
+  const ab = await channel(A, b, B.point);
+  const ba = await channel(B, a, A.point);
+  const ca = await channel(
+    await restoreIdentity(c, third.bundle, third.code),
+    a,
+    A.point,
+  );
+  assert.equal(ab.safety, ba.safety);
+  assert.equal(A.key.extractable, false);
+  const reply = randomUUID();
+  const { id, sealed, file } = await ab.send(
+    { body: "secret", filename: "photo.png" },
+    reply,
+    new TextEncoder().encode("file"),
+  );
+  const recovered = await channel(
+    await restoreIdentity(a, alice.bundle, alice.code),
+    b,
+    B.point,
+  );
+  assert.equal((await recovered.read(id, a, sealed, reply)).body, "secret");
+  assert.equal((await ba.read(id, a, sealed, reply)).body, "secret");
+  await assert.rejects(ba.read(id, b, sealed, reply));
+  await assert.rejects(ba.read(id, a, sealed, randomUUID()));
+  await assert.rejects(ca.read(id, a, sealed, reply));
+  const changed = Buffer.from(sealed, "base64");
+  changed[15] ^= 1;
+  await assert.rejects(ba.read(id, a, changed.toString("base64"), reply));
+  await assert.rejects(
+    ba.file(
+      { id: randomUUID(), sender: a, reply },
+      Buffer.from(file, "base64"),
+    ),
+  );
+});
