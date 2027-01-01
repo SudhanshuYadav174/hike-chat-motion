@@ -45,7 +45,36 @@ export type Message = Preview & {
   quote_sender?: string;
   quote_removed?: string;
 };
+export type GroupMember = Person & { public_key: string };
+export type Group = {
+  id: string;
+  name: string;
+  owner: string;
+  members: GroupMember[];
+  created_at: string;
+  since_seq: string;
+  unread: number;
+  message_id?: string;
+  sent?: string;
+  sender?: string;
+  sender_name?: string;
+  public_key?: string;
+  sealed?: string;
+  body?: string;
+};
+export type GroupMessage = {
+  id: string;
+  seq: string;
+  sent: string;
+  sender: string;
+  sender_name: string;
+  public_key: string;
+  sealed: string;
+  body?: string;
+  sticker?: string;
+};
 export type Inbox = {
+  groups: Group[];
   chats: Chat[];
   requests: (Person & { outgoing: boolean })[];
   blocked: Person[];

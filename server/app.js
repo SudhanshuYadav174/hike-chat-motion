@@ -1,3 +1,4 @@
+import { groupsFor, registerGroups } from "./groups.js";
 import { calls } from "./calls.js";
 import { publicKey, envelope, registerKeys, checkKeys } from "./keys.js";
 import express from "express";
@@ -101,6 +102,7 @@ export function createApp(pool, { otp } = {}) {
     notify(...rows.map((p) => p.id));
   }
   registerKeys(app, pool, presence);
+  registerGroups(app, pool, notify);
   app.get("/api/events", (req, res) => {
     const { id, expires } = req.user;
     res.tab = uuid.optional().parse(req.query.tab);
@@ -239,6 +241,7 @@ export function createApp(pool, { otp } = {}) {
         online: c.share_activity && streams.has(c.id),
       })),
       requests,
+      groups: await groupsFor(pool, id),
       blocked,
     });
   });

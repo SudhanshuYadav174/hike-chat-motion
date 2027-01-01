@@ -16,6 +16,12 @@ Open http://localhost:3000. For hot reload, keep the API on port 3000 and run `n
 
 Create accounts in two browser profiles, choose **New chat**, search by username and send a request. Accept under **Friend requests** in the second profile. Enter sends a message and Shift+Enter adds a line break.
 
+## Group chats
+
+Choose **Chats → New group**, enter a name, select at least two friends who have set up encrypted chats and click **Create group**. A group can have up to 32 people including you. Open **Group info** to see members, add friends as the admin or leave. When the admin leaves, the longest-standing remaining member becomes admin. The last person leaving deletes the group.
+
+Group text, emoji and built-in stickers use a separate encrypted copy per member. Group names, membership, sender IDs, timestamps and read positions remain visible to the server. Members can only fetch messages sent since they last joined. Blocking stops future messages between the pair in shared groups, but both remain visible in the member list. Calls, uploads and personal stickers are available in direct chats only.
+
 ## Email verification
 
 Set `NEON_AUTH_URL` to the Managed Better Auth base URL ending in `/auth`. Set `APP_ORIGIN` to the app origin without a trailing slash and allow it under trusted domains. Enable email signup and sign-in with OTP verification. See the [Neon email OTP guide](https://neon.com/docs/auth/guides/plugins/email-otp). Shared email delivery has limits. Configure your own SMTP provider with Neon for larger deployments.

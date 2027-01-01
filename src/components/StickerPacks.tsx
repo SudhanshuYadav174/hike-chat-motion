@@ -268,17 +268,18 @@ function Personal({
   );
 }
 type Props = {
-  user: string;
+  user?: string;
   render: (id: string) => React.ReactNode;
   send: (file: File) => void;
 };
 export function StickerPacks({ user, render, send }: Props) {
   const [pack, choose] = useState(
-    Number(localStorage.getItem("hike-pack-" + user) || 0),
+    user ? Number(localStorage.getItem("hike-pack-" + user) || 0) : 0,
   );
   const [files, set] = useState<File[]>([]);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    if (!user) return;
     const refresh = () =>
       collection(user)
         .then(set)
@@ -297,13 +298,13 @@ export function StickerPacks({ user, render, send }: Props) {
   return (
     <>
       <div className="pack-tabs">
-        {packs.map((name, i) => (
+        {(user ? packs : packs.slice(0, 3)).map((name, i) => (
           <button
             key={name}
             aria-pressed={pack === i}
             onClick={() => {
               choose(i);
-              localStorage.setItem("hike-pack-" + user, String(i));
+              if (user) localStorage.setItem("hike-pack-" + user, String(i));
             }}
           >
             {name}

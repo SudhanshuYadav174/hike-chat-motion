@@ -80,3 +80,29 @@ CREATE TABLE IF NOT EXISTS chat_keys (
   public_key text NOT NULL,
   wrapped text NOT NULL
 );
+
+-- Group names and membership are metadata. Only encrypted message copies are stored.
+CREATE TABLE IF NOT EXISTS chat_groups (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+  owner uuid NOT NULL REFERENCES accounts,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  room uuid NOT NULL REFERENCES chat_groups ON DELETE CASCADE,
+  account uuid NOT NULL REFERENCES accounts,
+  joined timestamptz NOT NULL DEFAULT clock_timestamp(),
+  since_seq bigint NOT NULL DEFAULT 0,
+  read_seq bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (room,account)
+);
+CREATE INDEX IF NOT EXISTS group_members_user ON group_members(account);
+CREATE TABLE IF NOT EXISTS group_messages (
+  id uuid PRIMARY KEY,
+  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+  room uuid NOT NULL REFERENCES chat_groups ON DELETE CASCADE,
+  sender uuid NOT NULL REFERENCES accounts,
+  sent timestamptz NOT NULL DEFAULT clock_timestamp(),
+  copies jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_history ON group_messages(room,seq DESC);

@@ -165,7 +165,7 @@ export function Sticker({ id }: { id: string }) {
 
 type Props = {
   insert: (s: string) => void;
-  user: string;
+  user?: string;
   send: (id: string, file?: File) => void;
 };
 export function Expressions({ insert, send, user }: Props) {

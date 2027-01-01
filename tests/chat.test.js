@@ -129,6 +129,121 @@ test(
     assert.equal((await a(ab))[0].seen, true);
     await contact(c, bob, "request");
     await contact(b, charlie, "accept");
+    await t.test(
+      "private groups, per-member history, read markers and leaving",
+      async () => {
+        const create = {
+          name: "Study circle",
+          members: [alice.id, charlie.id],
+        };
+        await a("/groups", { ...create, members: [bob.id, charlie.id] }, 403);
+        await b("/groups", { ...create, name: "  " }, 400);
+        await b("/groups", { ...create, members: [alice.id, alice.id] }, 400);
+        const { id: room } = await b("/groups", create, 201);
+        const path = "/groups/" + room;
+        const history = path + "/messages";
+        const group = async (client) =>
+          (await client("/inbox")).groups.find((g) => g.id === room);
+        assert.equal((await group(a)).members.length, 3);
+        assert.equal((await group(c)).owner, bob.id);
+        await a(path + "/members", { members: [bob.id] }, 403);
+        async function encrypt(text, roster = peers) {
+          const id = randomUUID();
+          const copies = await Promise.all(
+            roster.map(async (member) => {
+              const key = await channel(bobKey, member.id, member.point);
+              return {
+                account: member.id,
+                point: member.point,
+                sealed: await key.sendGroup(room, id, { body: text }),
+              };
+            }),
+          );
+          return { id, copies };
+        }
+        const first = await encrypt("private group message");
+        await b(history, { body: "plaintext" }, 400);
+        await b(history, { ...first, copies: first.copies.slice(1) }, 409);
+        await b(history, first, 201);
+        const [item] = await a(history);
+        assert.equal(item.sealed, first.copies[0].sealed);
+        assert.equal(item.copies, undefined);
+        assert.equal(
+          (await abKey.readGroup(room, item.id, bob.id, item.sealed)).body,
+          "private group message",
+        );
+        assert.equal(
+          (
+            await cbKey.readGroup(
+              room,
+              item.id,
+              bob.id,
+              (await c(history))[0].sealed,
+            )
+          ).body,
+          "private group message",
+        );
+        const self = await channel(bobKey, bob.id, bobKey.point);
+        assert.equal(
+          (
+            await self.readGroup(
+              room,
+              item.id,
+              bob.id,
+              (await b(history))[0].sealed,
+            )
+          ).body,
+          "private group message",
+        );
+        assert.equal((await group(a)).unread, 1);
+        assert.equal((await group(b)).unread, 0);
+        await a(path + "/read", { seq: item.seq });
+        assert.equal((await group(a)).unread, 0);
+        assert.equal((await group(c)).unread, 1);
+        assert.equal(
+          JSON.stringify(
+            (
+              await db.query("SELECT * FROM group_messages WHERE room=$1", [
+                room,
+              ])
+            ).rows,
+          ).includes("private group message"),
+          false,
+        );
+        await c(path + "/leave", {});
+        assert.equal(await group(c), undefined);
+        await c(history, null, 403);
+        await c(history, first, 403);
+        await b(history, await encrypt("stale roster"), 409);
+        await b(history, await encrypt("only two", peers.slice(0, 2)), 201);
+        await b(path + "/members", { members: [charlie.id] });
+        assert.deepEqual(await c(history), []);
+        await b(history, await encrypt("welcome back"), 201);
+        assert.equal((await c(history)).length, 1);
+        assert.equal(
+          (await a(history + "?before=" + (await c(history))[0].seq)).length,
+          2,
+        );
+        await contact(c, bob, "block");
+        await b(history, await encrypt("after a block"), 201);
+        assert.equal((await c(history)).length, 1);
+        assert.equal((await group(c)).unread, 1);
+        assert.equal((await a(history)).length, 4);
+        await contact(c, bob, "unblock");
+        await contact(c, bob, "request");
+        await contact(b, charlie, "accept");
+        await b(path + "/leave", {});
+        assert.notEqual((await group(a)).owner, bob.id);
+        await b(history, null, 403);
+        await a(path + "/leave", {});
+        await c(path + "/leave", {});
+        assert.equal(
+          (await db.query("SELECT FROM group_messages WHERE room=$1", [room]))
+            .rowCount,
+          0,
+        );
+      },
+    );
     await c(ab, await cbKey.send({ body: "wrong pair" }, msg.id), 400);
     await b(ba, await baKey.send({ body: "reply" }, msg.id), 201);
     assert.equal((await a(ab))[1].quote_sealed, msg.sealed);

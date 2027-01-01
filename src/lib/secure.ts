@@ -177,6 +177,18 @@ export async function channel(identity: Identity, peer: string, point: string) {
   }
   return {
     safety,
+    // A different purpose for every group and recipient, including the sender.
+    async sendGroup(room: string, id: string, content: Payload) {
+      return seal(
+        id,
+        "group:" + room,
+        utf8.encode(JSON.stringify(payload.parse(content))),
+      );
+    },
+    async readGroup(room: string, id: string, sender: string, sealed: string) {
+      const raw = await open(id, sender, "group:" + room, bytes(sealed));
+      return payload.parse(JSON.parse(decode.decode(raw)));
+    },
     async send(content: Payload, reply?: string, data?: ArrayBuffer) {
       const id = crypto.randomUUID();
       const sealed = await seal(

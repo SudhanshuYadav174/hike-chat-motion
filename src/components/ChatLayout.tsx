@@ -1,3 +1,4 @@
+import { GroupAvatar, GroupPicker, GroupWindow } from "./Groups";
 import { Privacy, Unlock } from "./Privacy";
 import { inboxFor } from "../lib/keyring";
 import type { Identity } from "../lib/secure";
@@ -73,8 +74,13 @@ export function ChatLayout() {
   );
 }
 
-type Panel = "New chat" | "Friend requests" | "My profile" | "Blocked people";
-const empty: Inbox = { chats: [], requests: [], blocked: [] };
+type Panel =
+  | "New group"
+  | "New chat"
+  | "Friend requests"
+  | "My profile"
+  | "Blocked people";
+const empty: Inbox = { chats: [], groups: [], requests: [], blocked: [] };
 function Messenger({ me, identity }: { me: Me; identity: Identity }) {
   const cache = useQueryClient();
   const calls = useCalls();
@@ -93,14 +99,41 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
     queryKey: ["inbox", me.id],
     queryFn: () => inboxFor(identity),
   });
-  const { chats, requests, blocked } = inbox.data || empty;
+  const { chats, groups = [], requests, blocked } = inbox.data || empty;
   const incoming = requests.filter((r) => !r.outgoing);
   const active = chats.find((p) => p.id === selected);
-  const visible = chats.filter(
+  const room = groups.find((g) => g.id === selected);
+  const all = [
+    ...chats.map((person) => ({
+      ...person,
+      room: false as const,
+      when: person.sent,
+    })),
+    ...groups.map((group) => ({
+      ...group,
+      room: true as const,
+      username: group.name,
+      when: group.sent || group.created_at,
+      online: false,
+    })),
+  ].sort((a, b) => (Date.parse(b.when) || 0) - (Date.parse(a.when) || 0));
+  const visible = all.filter(
     (p) =>
-      p.username.toLowerCase().includes(query.toLowerCase()) &&
-      (filter === "All" || (filter === "Unread" ? p.unread : p.online)),
+      p.username.toLowerCase().includes(query.trim().toLowerCase()) &&
+      (filter === "All" ||
+        (filter === "Groups"
+          ? p.room
+          : filter === "Unread"
+            ? p.unread
+            : p.online)),
   );
+  const created = (id: string) => {
+    open(null);
+    search("");
+    setFilter("All");
+    select(id);
+    void cache.invalidateQueries({ queryKey: ["inbox"] });
+  };
   useEffect(() => {
     const events = new EventSource("/api/events?tab=" + calls.tab);
     events.addEventListener("call", (event) =>
@@ -200,7 +233,7 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
     );
   };
   return (
-    <main className={"messenger " + (active ? "opened" : "")}>
+    <main className={"messenger " + (active || room ? "opened" : "")}>
       <nav>
         <img width="42" src="/hike.svg" alt="Hike" />
         <Icon
@@ -241,13 +274,17 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
       <aside className="inbox">
         <header>
           <h1>Chats</h1>
+          <button className="new-group" onClick={() => open("New group")}>
+            <UsersRound size={17} />
+            New group
+          </button>
           <Icon label="New chat" onClick={() => open("New chat")}>
             <Plus />
           </Icon>
         </header>
         <SearchBox label="Search chats" value={query} change={search} />
         <div className="filters">
-          {["All", "Unread", "Online"].map((f) => (
+          {["All", "Unread", "Groups", "Online"].map((f) => (
             <button
               key={f}
               aria-pressed={filter === f}
@@ -286,7 +323,11 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
               className={"row " + (p.id === selected ? "selected" : "")}
               onClick={() => select(p.id)}
             >
-              <Avatar person={p} online={p.online} />
+              {p.room ? (
+                <GroupAvatar />
+              ) : (
+                <Avatar person={p} online={p.online} />
+              )}
               <div className="summary">
                 <div>
                   <b>{p.username}</b>
@@ -298,9 +339,15 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
                 </div>
                 <div>
                   <span>
-                    {p.sent
-                      ? (p.sender === me.id ? "You: " : "") + preview(p)
-                      : "Say hello 👋"}
+                    {p.room === true
+                      ? p.sent
+                        ? (p.sender === me.id ? "You" : p.sender_name) +
+                          ": " +
+                          p.body
+                        : p.members.length + " members"
+                      : p.sent
+                        ? (p.sender === me.id ? "You: " : "") + preview(p)
+                        : "Say hello 👋"}
                   </span>
                   {p.unread > 0 && <strong>{p.unread}</strong>}
                 </div>
@@ -311,7 +358,15 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
             <div className="hint">
               {inbox.isLoading ? (
                 "Loading chats…"
-              ) : chats.length ? (
+              ) : filter === "Groups" && !groups.length ? (
+                <>
+                  <UsersRound />
+                  <b>No groups yet</b>
+                  <button className="link" onClick={() => open("New group")}>
+                    Create a group <ArrowRight size={15} />
+                  </button>
+                </>
+              ) : all.length ? (
                 "No matching chats"
               ) : (
                 <>
@@ -326,7 +381,16 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
           )}
         </div>
       </aside>
-      {active ? (
+      {room ? (
+        <GroupWindow
+          key={room.id}
+          group={room}
+          identity={identity}
+          friends={chats}
+          offline={offline}
+          back={() => select("")}
+        />
+      ) : active ? (
         <ChatWindow
           key={active.id}
           friend={active}
@@ -342,8 +406,8 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
           <div className="postcard" />
           <h2>Hike Messenger</h2>
           <p>
-            {chats.length
-              ? "Choose a chat to catch up with a friend."
+            {all.length
+              ? "Choose a conversation or start a new one."
               : "Find a friend by username to start chatting."}
           </p>
           <button className="primary" onClick={() => open("New chat")}>
@@ -355,7 +419,25 @@ function Messenger({ me, identity }: { me: Me; identity: Identity }) {
       {calls.sheet}
       {panel && (
         <Modal key={panel} title={panel} close={close}>
-          {panel === "New chat" && <Find people={chats} render={contact} />}
+          {panel === "New group" && (
+            <GroupPicker
+              friends={chats}
+              done={created}
+              find={() => open("New chat")}
+            />
+          )}
+          {panel === "New chat" && (
+            <>
+              <button
+                className="new-group in-modal"
+                onClick={() => open("New group")}
+              >
+                <UsersRound size={18} />
+                New group
+              </button>
+              <Find people={chats} render={contact} />
+            </>
+          )}
           {panel === "Friend requests" && (
             <>
               <h3>Received</h3>

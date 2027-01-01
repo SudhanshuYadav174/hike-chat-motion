@@ -1,7 +1,15 @@
-import { api, type Chat, type Inbox, type Message } from "./api";
+import {
+  api,
+  type Chat,
+  type Group,
+  type GroupMessage,
+  type Inbox,
+  type Message,
+} from "./api";
 import {
   type Bundle,
   type Identity,
+  type Payload,
   type Channel,
   channel,
   createIdentity,
@@ -51,7 +59,10 @@ export async function unlock(id: string, code?: string) {
   return identity;
 }
 
-export async function conversation(identity: Identity, friend: Chat) {
+export async function conversation(
+  identity: Identity,
+  friend: Pick<Chat, "id" | "public_key">,
+) {
   if (!friend.public_key) return null;
   const pin = await entry(
     "peer:" + identity.id + ":" + friend.id,
@@ -80,6 +91,21 @@ export async function inboxFor(identity: Identity) {
       } catch {
         friend.body = "Encrypted message";
       }
+    }),
+  );
+  await Promise.all(
+    (inbox.groups || []).map(async (group) => {
+      if (group.sealed)
+        group.body = (
+          await groupContent(
+            identity,
+            group.id,
+            group.message_id,
+            group.sender,
+            group.public_key,
+            group.sealed,
+          )
+        ).body;
     }),
   );
   return inbox;
@@ -134,4 +160,65 @@ export async function historyPage(
 ) {
   const page = await api<Message[]>(path + (before ? "?before=" + before : ""));
   return Promise.all(page.map((m) => readMessage(m, secure)));
+}
+
+async function groupContent(
+  identity: Identity,
+  room: string,
+  id: string,
+  sender: string,
+  point: string,
+  sealed: string,
+): Promise<Payload> {
+  try {
+    const secure = await conversation(identity, {
+      id: sender,
+      public_key: point,
+    });
+    return await secure.readGroup(room, id, sender, sealed);
+  } catch {
+    return { body: "Unable to verify this message" };
+  }
+}
+
+export async function groupHistory(
+  identity: Identity,
+  group: Group,
+  before: string,
+) {
+  const page = await api<GroupMessage[]>(
+    "/groups/" + group.id + "/messages" + (before ? "?before=" + before : ""),
+  );
+  return Promise.all(
+    page.map(async (message) => ({
+      ...message,
+      ...(await groupContent(
+        identity,
+        group.id,
+        message.id,
+        message.sender,
+        message.public_key,
+        message.sealed,
+      )),
+    })),
+  );
+}
+
+export async function postGroupMessage(
+  identity: Identity,
+  group: Group,
+  content: Payload,
+) {
+  const id = crypto.randomUUID();
+  const copies = await Promise.all(
+    group.members.map(async (member) => {
+      const secure = await conversation(identity, member);
+      return {
+        account: member.id,
+        point: member.public_key,
+        sealed: await secure.sendGroup(group.id, id, content),
+      };
+    }),
+  );
+  await api("/groups/" + group.id + "/messages", { id, copies });
 }

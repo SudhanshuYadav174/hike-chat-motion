@@ -1393,3 +1393,112 @@ article time span {
   font-weight: 700;
   padding: 7px;
 }
+
+/* Group conversations */
+.new-group {
+  margin-left: auto;
+  margin-right: 10px;
+  border-radius: 12px;
+  padding: 9px 12px;
+  color: var(--blue);
+  background: var(--soft);
+  font-size: 13px;
+  font-weight: 750;
+}
+.new-group:hover,
+.pick:hover {
+  background: var(--base);
+}
+.new-group.in-modal {
+  width: 100%;
+  margin: 0 0 14px;
+}
+.inbox .filters {
+  gap: 5px;
+  padding-inline: 16px;
+}
+.inbox .filters button {
+  padding-inline: 0;
+  flex: 1;
+}
+.inbox .filters button:first-child {
+  flex: 0.7;
+}
+.group-avatar {
+  color: var(--blue);
+  background: var(--soft);
+}
+.selected .group-avatar {
+  color: white;
+  background: #126eef;
+}
+.picker-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  margin: 18px 0 10px;
+}
+.picker-label span,
+.group-note,
+.member-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.member-list {
+  max-height: min(34dvh, 300px);
+  overflow-y: auto;
+  margin-block: 12px;
+}
+.pick {
+  width: 100%;
+  padding: 8px;
+  border-radius: 12px;
+  text-align: left;
+}
+.pick[aria-pressed="true"] {
+  background: var(--soft);
+}
+.pick-mark {
+  display: grid;
+  place-items: center;
+  height: 21px;
+  width: 21px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+}
+.pick[aria-pressed="true"] .pick-mark {
+  background: #126eef;
+  color: white;
+  border: none;
+}
+.modal p.group-note {
+  font-size: 12.5px;
+}
+.group-leave,
+.secondary.group-leave {
+  color: #dc414e;
+}
+.dark .group-leave {
+  color: #ff9199;
+}
+.author {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+  color: var(--blue);
+}
+article .sticker {
+  display: block;
+  width: 132px;
+  max-width: 100%;
+}
+@media (max-width: 360px) {
+  .inbox header {
+    padding-inline: 15px;
+  }
+  .new-group {
+    padding-inline: 8px;
+    margin-right: 7px;
+  }
+}
